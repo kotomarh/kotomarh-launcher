@@ -83,13 +83,97 @@ function extractMcRange(depsObj) {
   return range;
 }
 
+function normalizeLoaderKey(loader) {
+  const l = String(loader || '').trim().toLowerCase();
+  if (!l || l === '?' || l === 'unknown') return '';
+  if (l.includes('neoforge')) return 'neoforge';
+  if (l.includes('fabric')) return 'fabric';
+  if (l.includes('forge')) return 'forge';
+  if (l.includes('vanilla')) return 'vanilla';
+  return '';
+}
+
+function loaderLabelForReason(key) {
+  if (key === 'neoforge') return 'NeoForge';
+  if (key === 'fabric') return 'Fabric';
+  if (key === 'forge') return 'Forge';
+  if (key === 'vanilla') return 'ванильной сборке';
+  return 'сборке без загрузчика модов';
+}
+
+function mcVersionParts(v) {
+  const m = String(v || '').trim().match(/^[vV]?(\d+(?:\.\d+)*)/);
+  return m ? m[1].split('.').map(Number) : null;
+}
+
+function cmpVersionParts(a, b) {
+  const n = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < n; i++) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
+/** Один терм Fabric-диапазона версий: >=1.20.1, <1.21, ~1.21.1, ^1.21, 1.21.x, 1.21.1. */
+function fabricTermOk(mcParts, rawTerm) {
+  const term = String(rawTerm || '').trim();
+  if (!term || term === '*' || term === 'x' || term === 'X') return true;
+  const opMatch = term.match(/^(>=|<=|>|<|=|~|\^)\s*(.+)$/);
+  const op = opMatch ? opMatch[1] : '';
+  let spec = (opMatch ? opMatch[2] : term).trim();
+  const wild = spec.match(/^[vV]?(\d+(?:\.\d+)*)\.[xX*]$/);
+  if (wild) spec = wild[1];
+  // Нечисловые диапазоны (снапшоты и т.п.) не блокируем — лучше пропустить мод, чем ошибиться
+  if (!/^[vV]?\d+(?:\.\d+)*$/.test(spec)) return true;
+  const b = mcVersionParts(spec);
+  if (!b) return true;
+  if (!op || op === '=') {
+    for (let i = 0; i < b.length; i++) {
+      if ((mcParts[i] || 0) !== (b[i] || 0)) return false;
+    }
+    return true;
+  }
+  if (op === '>=') return cmpVersionParts(mcParts, b) >= 0;
+  if (op === '>') return cmpVersionParts(mcParts, b) > 0;
+  if (op === '<=') return cmpVersionParts(mcParts, b) <= 0;
+  if (op === '<') return cmpVersionParts(mcParts, b) < 0;
+  const base = [b[0] || 0, b[1] || 0, b[2] || 0];
+  let upper;
+  if (op === '~') upper = b.length >= 2 ? [base[0], base[1] + 1, 0] : [base[0] + 1, 0, 0];
+  else if (base[0] > 0) upper = [base[0] + 1, 0, 0];
+  else if (base[1] > 0) upper = [0, base[1] + 1, 0];
+  else upper = [0, 0, base[2] + 1];
+  return cmpVersionParts(mcParts, base) >= 0 && cmpVersionParts(mcParts, upper) < 0;
+}
+
+/** Проверка depends.minecraft из fabric.mod.json (строка или массив альтернатив). */
+function satisfiesFabricRange(mcVersion, range) {
+  if (range == null) return true;
+  const mcParts = mcVersionParts(mcVersion);
+  if (!mcParts) return true;
+  const alts = Array.isArray(range) ? range : String(range).split('||');
+  return alts.some((alt) => {
+    const terms = String(alt == null ? '' : alt).trim().split(/\s+/).filter(Boolean);
+    return terms.length === 0 || terms.every((t) => fabricTermOk(mcParts, t));
+  });
+}
+
 function compatFor(loader, mcRange, modId = '') {
   const info = settings.getInstanceInfo();
-  if (loader === 'fabric') {
-    return { ok: false, reason: 'Мод для Fabric не будет работать на NeoForge' };
+  const current = normalizeLoaderKey(info.loader);
+  const target = loader === 'fabric' || loader === 'forge' || loader === 'neoforge' ? loader : '';
+  if (!target) return { ok: true, reason: '' };
+  if (current !== target) {
+    const modLabel = target === 'neoforge' ? 'NeoForge' : target === 'fabric' ? 'Fabric' : 'Forge';
+    return { ok: false, reason: `Мод для ${modLabel} не будет работать на ${loaderLabelForReason(current)}` };
   }
-  if (loader === 'forge') {
-    return { ok: false, reason: 'Мод для Forge не будет работать на NeoForge' };
+  if (target === 'fabric') {
+    if (mcRange && info.mcVersion && info.mcVersion !== '?' && !satisfiesFabricRange(info.mcVersion, mcRange)) {
+      return { ok: false, reason: `Мод требует Minecraft ${mcRange}, а сборка на ${info.mcVersion}` };
+    }
+    return { ok: true, reason: '' };
   }
   // Iris по ошибке указывает в neoforge.mods.toml диапазон [1.21,1.21.1) для сборок под 1.21.1 —
   // это их известная опечатка, на 1.21.1 такие версии работают
@@ -224,7 +308,8 @@ function parseModFile(absPath, fileName) {
       meta.authors = Array.isArray(j.authors) ? j.authors.map((a) => (typeof a === 'string' ? a : a.name)).join(', ') : '';
       meta.loader = 'fabric';
       meta.iconUrl = typeof j.icon === 'string' && /^https?:\/\//.test(j.icon) ? j.icon : null;
-      meta.mcRange = j.depends && j.depends.minecraft ? String(j.depends.minecraft) : '';
+      const depMc = j.depends && j.depends.minecraft;
+      meta.mcRange = Array.isArray(depMc) ? depMc.join(' || ') : (depMc != null ? String(depMc) : '');
       meta.compat = compatFor('fabric', meta.mcRange);
     } else {
       // Библиотечные моды (например, KotlinForForge) могут не иметь mods.toml

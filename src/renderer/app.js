@@ -2179,8 +2179,9 @@ function modItemHtml(m) {
   const chips = [];
   if (!m.enabled) chips.push('<span class="chip">выключен</span>');
   if (m.version) chips.push(`<span class="chip ok" title="Версия мода">${esc(m.version)}</span>`);
-  if (m.loader === 'fabric') chips.push('<span class="chip danger">Fabric</span>');
-  else if (m.loader === 'forge') chips.push('<span class="chip danger">Forge</span>');
+  if (m.loader === 'fabric') chips.push('<span class="chip">Fabric</span>');
+  else if (m.loader === 'forge') chips.push('<span class="chip">Forge</span>');
+  else if (m.loader === 'neoforge') chips.push('<span class="chip">NeoForge</span>');
   else if (m.loader === 'unknown') chips.push('<span class="chip">без mods.toml</span>');
   if (!m.compat.ok) chips.push(`<span class="chip danger" title="${esc(m.compat.reason)}">Несовместим</span>`);
   const iconHtml = m.logo

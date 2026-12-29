@@ -719,22 +719,42 @@ function getInstanceInfo(versionIdOverride) {
     };
     // Метка самодостаточных сборок, установленных через выбор ядра (Fabric/Forge/NeoForge)
     const mark = vj.kotomarh && typeof vj.kotomarh === 'object' ? vj.kotomarh : null;
+    const markLoader = mark ? String(mark.loader || '').toLowerCase() : '';
+    const mainClass = String(info.mainClass || '');
+    const libs = Array.isArray(vj.libraries) ? vj.libraries.map((l) => String((l && l.name) || '')) : [];
+    const libsText = libs.join(' ');
     const nf = valAfter('--fml.neoForgeVersion');
     const fml = valAfter('--fml.fmlVersion');
     info.mcVersion = valAfter('--fml.mcVersion') || '?';
-    if (nf) {
+    // Fabric важнее аргументов Forge/NeoForge: у сборок, собранных поверх чужого
+    // профиля или из стороннего лаунчера, в аргументах может остаться --fml.neoForgeVersion.
+    const fabricMain = /fabric/i.test(mainClass);
+    const fabricLib = /net\.fabricmc:/.test(libsText);
+    const forgeMain = /forge/i.test(mainClass);
+    const neoLib = /net\.neoforged:(neoforge|forge):/.test(libsText);
+    const forgeLib = /net\.minecraftforge:forge:/.test(libsText);
+    const fabricId = String(vj.id || '').match(/^fabric-loader-(.+)-[^-]+$/);
+    const fabricLibVer = (libsText.match(/net\.fabricmc:fabric-loader:([^\s:]+)/) || [])[1] || '';
+    if (markLoader === 'fabric' || fabricMain) {
+      info.loader = 'Fabric';
+      info.loaderVersion = (markLoader === 'fabric' && mark.loaderVersion) || (fabricId ? fabricId[1] : '') || fabricLibVer || fml || '';
+    } else if (markLoader === 'neoforge' || neoLib) {
+      info.loader = 'NeoForge';
+      info.loaderVersion = (markLoader === 'neoforge' && mark.loaderVersion) || nf || '';
+    } else if (markLoader === 'forge' || (forgeMain && !/neoforge/i.test(mainClass)) || forgeLib) {
+      info.loader = 'Forge';
+      info.loaderVersion = (markLoader === 'forge' && mark.loaderVersion) || fml || (libsText.match(/net\.minecraftforge:forge:([^\s:]+)/) || [])[1] || '';
+    } else if (fabricLib) {
+      // Библиотеки Fabric важнее оставшихся в аргументах --fml.neoForgeVersion от чужого профиля
+      info.loader = 'Fabric';
+      info.loaderVersion = (fabricId ? fabricId[1] : '') || fabricLibVer || fml || '';
+    } else if (nf) {
       info.loader = 'NeoForge';
       info.loaderVersion = nf;
-    } else if (/fabric/i.test(info.mainClass) || /fabric/i.test(JSON.stringify(vj.libraries?.map((l) => l.name).slice(0, 30) || []))) {
-      info.loader = 'Fabric';
-      info.loaderVersion = (mark && mark.loaderVersion) || fml || '';
-    } else if (/forge/i.test(info.mainClass) || (mark && mark.loader === 'forge')) {
-      info.loader = 'Forge';
-      info.loaderVersion = (mark && mark.loaderVersion) || fml || '';
     } else {
       info.loader = 'Vanilla';
       // У копии ванильной версии со своим названием ядро — настоящая версия Minecraft из метки
-      info.loaderVersion = (mark && mark.loader === 'vanilla' && mark.loaderVersion) || vj.id || '';
+      info.loaderVersion = (markLoader === 'vanilla' && mark.loaderVersion) || vj.id || '';
     }
     // У ванильных версий из официального манифеста нет --fml.mcVersion — берём версию из JSON
     if (!info.mcVersion || info.mcVersion === '?') {
