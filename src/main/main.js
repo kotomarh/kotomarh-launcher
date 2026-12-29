@@ -6,6 +6,20 @@ const os = require('os');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, shell, screen } = require('electron');
 
+// Отдельный профиль лаунчера: --profile=<имя> (свои настройки, аккаунты и социальный ID).
+// Нужен, чтобы запустить второе окно рядом и проверить дружбу/чат между разными аккаунтами.
+// Важно: применяем ДО require локальных модулей, иначе они успеют закэшировать реальный userData.
+const profileArg = process.argv.find((a) => /^--profile=/i.test(a));
+if (profileArg) {
+  try {
+    const name = (profileArg.split('=').slice(1).join('=') || 'second').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'second';
+    const dir = path.join(app.getPath('appData'), 'kotomarh-launcher-' + name);
+    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+    app.setPath('userData', dir);
+    try { app.setPath('sessionData', dir); } catch {}
+  } catch (e) { console.error('[profile]', e && e.message); }
+}
+
 const bus = require('./lib/bus');
 const settings = require('./lib/settings');
 const mods = require('./lib/mods');
@@ -845,19 +859,6 @@ function createWindow() {
 
 // Идентификатор приложения: Windows группирует окно и иконку на панели задач
 if (process.platform === 'win32') app.setAppUserModelId('com.kotomarh.launcher');
-
-// Отдельный профиль лаунчера: --profile=<имя> (свои настройки, аккаунты и социальный ID).
-// Нужен, чтобы запустить второе окно рядом и проверить дружбу/чат между разными аккаунтами.
-const profileArg = process.argv.find((a) => /^--profile=/i.test(a));
-if (profileArg) {
-  try {
-    const name = (profileArg.split('=').slice(1).join('=') || 'second').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24) || 'second';
-    const dir = path.join(app.getPath('appData'), 'kotomarh-launcher-' + name);
-    try { fs.mkdirSync(dir, { recursive: true }); } catch {}
-    app.setPath('userData', dir);
-    try { app.setPath('sessionData', dir); } catch {}
-  } catch (e) { console.error('[profile]', e && e.message); }
-}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

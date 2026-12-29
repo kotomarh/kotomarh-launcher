@@ -87,12 +87,18 @@ function loadPersisted() {
 function savePersisted() {
   try {
     const f = statePath();
-    fs.writeFileSync(f + '.tmp', JSON.stringify(persisted, null, 2), 'utf8');
+    fs.writeFileSync(f + '.tmp', JSON.stringify(saved(), null, 2), 'utf8');
     fs.renameSync(f + '.tmp', f);
   } catch {}
 }
 
-let persisted = loadPersisted();
+let persisted = null;
+// Ленивая загрузка: при require() модуль не должен обращаться к userData,
+// пока main.js не применил --profile=<имя>.
+function saved() {
+  if (!persisted) persisted = loadPersisted();
+  return persisted;
+}
 let latest = null;
 let downloaded = null;
 let phase = 'idle';
@@ -142,7 +148,7 @@ function defaultExePath() {
   const name = `Kotomarh Launcher ${appVersion()}.exe`;
   const cands = [];
   if (process.env.KOTOMARH_UPDATE_EXE) cands.push(process.env.KOTOMARH_UPDATE_EXE);
-  if (persisted.lastExe) cands.push(persisted.lastExe);
+  if (saved().lastExe) cands.push(saved().lastExe);
   if (!app || app.isPackaged === false) cands.push(path.resolve(__dirname, '..', '..', '..', 'dist', name));
   for (const c of cands) {
     try { if (c && fs.existsSync(c) && fs.statSync(c).isFile()) return c; } catch {}
@@ -161,17 +167,17 @@ function notify() {
 function restoreDownloaded() {
   if (readyRestored) return;
   readyRestored = true;
-  const lb = persisted.latest ? Number(persisted.latest.build) || 0 : 0;
-  if (persisted.downloadedBuild && lb && persisted.downloadedBuild === lb) {
+  const lb = saved().latest ? Number(saved().latest.build) || 0 : 0;
+  if (saved().downloadedBuild && lb && saved().downloadedBuild === lb) {
     const f = downloadedFileFor(lb);
     try {
       const st = fs.statSync(f);
       if (st.isFile() && st.size > 0) {
-        downloaded = { build: lb, file: f, size: st.size, sha256: String(persisted.latest.sha256 || '') };
+        downloaded = { build: lb, file: f, size: st.size, sha256: String(saved().latest.sha256 || '') };
       }
     } catch {}
   }
-  if (persisted.latest && typeof persisted.latest === 'object') latest = persisted.latest;
+  if (saved().latest && typeof saved().latest === 'object') latest = saved().latest;
   if (!latest) phase = 'idle';
   else if (downloaded && latest && downloaded.build === Number(latest.build) && Number(latest.build) > currentBuild()) phase = 'ready';
   else phase = 'idle';
@@ -216,11 +222,11 @@ function getState() {
     ready,
     progress: Math.max(0, Math.min(100, Math.round(progress * 10) / 10)),
     downloadedBuild: downloaded ? downloaded.build : 0,
-    postponed: !!(latest && persisted.postponedBuild === Number(latest.build)),
+    postponed: !!(latest && saved().postponedBuild === Number(latest.build)),
     error,
-    lastCheckAt: persisted.lastCheckAt || 0,
+    lastCheckAt: saved().lastCheckAt || 0,
     defaultExe: defaultExePath(),
-    lastExe: persisted.lastExe || '',
+    lastExe: saved().lastExe || '',
     publishStep,
     lastPublish,
     lastPublishError,
@@ -293,8 +299,8 @@ async function check(opts = {}) {
       });
       if (res.status === 404) {
         latest = null;
-        persisted.latest = null;
-        persisted.lastCheckAt = Date.now();
+        saved().latest = null;
+        saved().lastCheckAt = Date.now();
         savePersisted();
         phase = 'idle';
         return getState();
@@ -313,9 +319,9 @@ async function check(opts = {}) {
       const exeAsset = assets.find((a) => a && /\.exe$/i.test(String(a.name || '')));
       const next = parseLatestManifest(m, rel, exeAsset);
       latest = next;
-      persisted.latest = next;
-      persisted.lastCheckAt = Date.now();
-      if (persisted.postponedBuild && persisted.postponedBuild !== next.build) persisted.postponedBuild = 0;
+      saved().latest = next;
+      saved().lastCheckAt = Date.now();
+      if (saved().postponedBuild && saved().postponedBuild !== next.build) saved().postponedBuild = 0;
       savePersisted();
       const cur = currentBuild();
       if (next.build > cur) {
@@ -417,7 +423,7 @@ async function download() {
       try { fs.rmSync(dest, { force: true }); } catch {}
       fs.renameSync(part, dest);
       downloaded = { build: need, file: dest, size: loaded, sha256: digest };
-      persisted.downloadedBuild = need;
+      saved().downloadedBuild = need;
       savePersisted();
       progress = 100;
       phase = 'ready';
@@ -540,7 +546,7 @@ async function install() {
 
 function postpone() {
   if (latest && Number(latest.build) > currentBuild()) {
-    persisted.postponedBuild = Number(latest.build);
+    saved().postponedBuild = Number(latest.build);
     savePersisted();
   }
   notify();
@@ -662,10 +668,10 @@ async function publish(opts = {}) {
         publishedAt,
       };
       latest = next;
-      persisted.latest = next;
-      persisted.lastCheckAt = Date.now();
-      persisted.postponedBuild = 0;
-      persisted.lastExe = exePath;
+      saved().latest = next;
+      saved().lastCheckAt = Date.now();
+      saved().postponedBuild = 0;
+      saved().lastExe = exePath;
       savePersisted();
       lastPublish = { build, tag, version: manifest.version, url: next.pageUrl, at: Date.now() };
       publishStep = '';
@@ -707,7 +713,7 @@ async function pickExe() {
   const p = res.filePaths[0];
   let size = 0;
   try { size = fs.statSync(p).size; } catch {}
-  persisted.lastExe = p;
+  saved().lastExe = p;
   savePersisted();
   notify();
   return { canceled: false, path: p, size };
