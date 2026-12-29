@@ -1,0 +1,1297 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kotomarh Launcher</title>
+  <link rel="icon" type="image/png" href="../../build/icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></symbol>
+  <symbol id="i-bag" viewBox="0 0 24 24"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></symbol>
+  <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z"/><path d="M19 3v4M17 5h4M19 16v4M17 18h4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 21h20z"/><path d="M12 9v5M12 17.5v.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4 12.5 9.5 18 20 6.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 3v6h6"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M2.5 12h4l2.5-7 5 14 2.5-7h5"/></symbol>
+  <symbol id="i-gpu" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="8" cy="12" r="2.6"/><path d="M13 10h6M13 14h4M5 18v3M19 18v3"/></symbol>
+  <symbol id="i-ram" viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 17v3M10 17v3M14 17v3M18 17v3M6 11h3M11 11h3M16 11h2"/></symbol>
+  <symbol id="i-shirt" viewBox="0 0 24 24"><path d="M8.5 3 4 5.5 2.5 9 5.5 10.5 7 9v12h10V9l1.5 1.5 3-1.5L20 5.5 15.5 3a3.5 3.5 0 0 1-7 0z"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M17.5 14.5a6 6 0 0 1 4 5.5"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="M15 4 4 15l5 5L20 9z"/><path d="m13 6 5 5"/><path d="M18 2.5v3M16.5 4h3M21 9v2.5M19.75 10.25h2.5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-gamepad" viewBox="0 0 24 24"><path d="M6 11h4M8 9v4M15 10h.01M18 12h.01"/><path d="M7 6h10a4 4 0 0 1 4 4l.5 5a2.5 2.5 0 0 1-4.5 1.8L15 15H9l-2 1.8A2.5 2.5 0 0 1 2.5 15L3 10a4 4 0 0 1 4-4z"/></symbol>
+  <symbol id="i-id" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="11" r="2"/><path d="M5 16a3 3 0 0 1 6 0M14 10h5M14 14h4"/></symbol>
+  <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01M11 7.5h5M11 16.5h5"/></symbol>
+</svg>
+
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-logo">
+        <img src="../../build/icon.png" alt="Kotomarh" draggable="false">
+      </div>
+      <div>
+        <div class="brand-name">Kotomarh</div>
+        <div class="brand-sub">Launcher</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-page="home" title="Главная"><svg class="ic"><use href="#i-home"/></svg><span>Главная</span></button>
+      <button class="nav-item" data-page="mods" title="Моды"><svg class="ic"><use href="#i-box"/></svg><span>Моды</span><span class="nav-badge" id="navModsCount"></span></button>
+      <button class="nav-item" data-page="catalog" title="Каталог модов"><svg class="ic"><use href="#i-bag"/></svg><span>Каталог модов</span></button>
+      <button class="nav-item" data-page="shaders" title="Шейдеры"><svg class="ic"><use href="#i-sun"/></svg><span>Шейдеры</span><span class="nav-badge" id="navShadersCount"></span></button>
+      <button class="nav-item" data-page="packs" title="Ресурс-паки"><svg class="ic"><use href="#i-image"/></svg><span>Ресурс-паки</span><span class="nav-badge" id="navPacksCount"></span></button>
+      <button class="nav-item" data-page="skins" title="Скины и плащи"><svg class="ic"><use href="#i-shirt"/></svg><span>Скины</span></button>
+      <button class="nav-item" data-page="friends" title="Друзья"><svg class="ic"><use href="#i-users"/></svg><span>Друзья</span></button>
+      <button class="nav-item" data-page="boost" title="Многопоток"><svg class="ic"><use href="#i-zap"/></svg><span>Многопоток</span><span class="nav-dot hidden" id="navBoostDot"></span></button>
+      <button class="nav-item" data-page="analytics" title="Аналитика нагрузки"><svg class="ic"><use href="#i-activity"/></svg><span>Аналитика</span><span class="nav-dot perf hidden" id="navPerfDot"></span></button>
+      <button class="nav-item" data-page="ai" title="ИИ-помощник"><svg class="ic"><use href="#i-sparkles"/></svg><span>ИИ-помощник</span></button>
+      <button class="nav-item" data-page="settings" title="Настройки"><svg class="ic"><use href="#i-sliders"/></svg><span>Настройки</span></button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="profile-popover hidden" id="profilePopover" role="dialog" aria-label="Профиль">
+        <div class="pp-head">
+          <span class="pp-avatar" id="ppAvatar">K</span>
+          <div class="pp-id">
+            <b id="ppNick">Игрок</b>
+            <span class="pp-source" id="ppSource">Буква ника</span>
+          </div>
+          <button class="icon-btn pp-close" id="ppClose" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button>
+        </div>
+        <div class="pp-actions">
+          <button class="btn btn-ghost btn-sm" id="btnAvatarPick"><svg class="ic"><use href="#i-camera"/></svg>Загрузить картинку</button>
+          <div class="row-gap pp-actions-row">
+            <button class="btn btn-ghost btn-sm" id="btnAvatarSkin"><svg class="ic"><use href="#i-user"/></svg>Из скина</button>
+            <button class="btn btn-ghost btn-sm" id="btnAvatarReset"><svg class="ic"><use href="#i-refresh"/></svg>Сбросить</button>
+          </div>
+        </div>
+        <div class="pp-links">
+          <button class="pp-link" id="ppAccounts" title="Список аккаунтов, добавление и переключение"><svg class="ic"><use href="#i-id"/></svg><span>Аккаунты</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
+          <button class="pp-link" data-pp-nav="skins"><svg class="ic"><use href="#i-shirt"/></svg><span>Скины и плащи</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
+          <button class="pp-link" data-pp-nav="friends"><svg class="ic"><use href="#i-users"/></svg><span>Друзья</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
+        </div>
+      </div>
+      <div class="side-card clickable" id="sideCard" role="button" tabindex="0" title="Профиль: аватарка, скины, друзья · ПКМ — аккаунты">
+        <div class="side-ver"><span class="pulse-dot" id="sideDot"></span><span id="sideVersion">Загрузка…</span></div>
+        <div class="side-player"><span class="side-avatar" id="sideAvatar">K</span><span class="side-name-wrap"><span id="sidePlayer">kotomarh</span><span class="side-caret" aria-hidden="true"><svg class="ic"><use href="#i-chev"/></svg></span></span></div>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="topbar-title" id="topTitle">Главная</div>
+        <button class="perf-zone" id="perfZone" title="Аналитика нагрузки: нажмите, чтобы начать запись CPU и GPU (оверлей появится в левом верхнем углу экрана)">
+          <span class="perf-zone-dot"></span>
+          <span class="perf-zone-text" id="perfZoneText">Запись аналитики</span>
+          <span class="perf-zone-vals" id="perfZoneVals"></span>
+        </button>
+      </div>
+      <div class="topbar-right">
+        <button class="upd-pill hidden" id="updPill" type="button" title="Обновления лаунчера"><svg class="ic"><use href="#i-download"/></svg><span id="updPillText">Обновление</span></button>
+        <div class="game-pill" id="gamePill"><span class="dot"></span><span id="gamePillText">Игра не запущена</span></div>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+
+      <div class="upd-banner hidden" id="updBanner">
+        <div class="upd-banner-main">
+          <span class="upd-banner-ico"><svg class="ic"><use href="#i-download"/></svg></span>
+          <div class="upd-banner-text"><b id="updBannerTitle">Доступно обновление</b><span id="updBannerSub"></span></div>
+        </div>
+        <div class="upd-banner-actions">
+          <button class="btn btn-primary btn-sm" id="btnUpdBannerAction" type="button">Обновить</button>
+          <button class="btn btn-ghost btn-sm" id="btnUpdBannerLater" type="button">Позже</button>
+        </div>
+      </div>
+
+      <!-- ГЛАВНАЯ -->
+      <section class="page active" id="page-home">
+        <div class="hero card">
+          <div class="hero-glow"></div>
+          <div class="hero-left">
+            <div class="eyebrow">С возвращением, <span id="heroNick">игрок</span></div>
+            <h2 class="hero-title" id="heroTitle">Сборка готова к запуску</h2>
+            <p class="hero-sub" id="heroSub">Minecraft · сборка готова</p>
+            <div class="hero-build-row">
+              <span class="hero-build-label">Сборка:</span>
+              <button class="build-chip" id="heroBuildBtn" type="button" data-action="rename-version" title="Нажмите, чтобы переименовать выбранную версию"><svg class="ic"><use href="#i-edit"/></svg><span id="heroBuildName">kotomarh</span></button>
+            </div>
+            <div class="hero-actions">
+              <button class="btn btn-play" id="btnPlay"><svg class="ic fill"><use href="#i-play"/></svg><span id="btnPlayText">Играть</span></button>
+              <button class="btn btn-ghost hidden" id="btnExtraGame" title="Запустить Minecraft в ещё одном окне, не закрывая текущее"><svg class="ic"><use href="#i-plus"/></svg><span>Открыть ещё окно</span></button>
+              <button class="btn btn-ghost hidden" id="btnStopGame"><svg class="ic fill"><use href="#i-stop"/></svg><span>Остановить игру</span></button>
+            </div>
+            <div class="launch-status" id="launchStatus"></div>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <svg viewBox="0 0 220 230">
+              <defs>
+                <linearGradient id="h-top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c8f77a"/><stop offset="1" stop-color="#68cf3d"/></linearGradient>
+                <linearGradient id="h-left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a5630"/><stop offset="1" stop-color="#4b2c18"/></linearGradient>
+                <linearGradient id="h-right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#68401f"/><stop offset="1" stop-color="#33200f"/></linearGradient>
+                <radialGradient id="h-shadow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#000" stop-opacity=".55"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+                <linearGradient id="h-grass-l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#74d640"/><stop offset="1" stop-color="#4da82b"/></linearGradient>
+                <linearGradient id="h-grass-r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#55b233"/><stop offset="1" stop-color="#3a8a24"/></linearGradient>
+              </defs>
+              <ellipse cx="110" cy="205" rx="86" ry="18" fill="url(#h-shadow)"/>
+              <ellipse cx="110" cy="200" rx="70" ry="9" fill="#9be15d" opacity=".14"/>
+              <!-- Левая грань -->
+              <path d="M28 88 110 132v88L28 176z" fill="url(#h-left)"/>
+              <path d="M28 88 110 132v20L28 108z" fill="url(#h-grass-l)"/>
+              <path d="M40 150l14 7v9l-14-7zM66 163l10 5v11l-10-5zM88 176l12 6v8l-12-6zM44 122l12 6v5l-12-6zM74 136l10 5v5l-10-5z" fill="#3a2212" opacity=".45"/>
+              <!-- Правая грань -->
+              <path d="M192 88 110 132v88l82-44z" fill="url(#h-right)"/>
+              <path d="M192 88 110 132v20l82-44z" fill="url(#h-grass-r)"/>
+              <path d="M128 168l12-6v9l-12 6zM156 152l10-5v10l-10 5zM174 142l10-5v6l-10 5zM122 128l14-7v5l-14 7zM154 112l12-6v5l-12 6z" fill="#26150a" opacity=".4"/>
+              <!-- Верхняя грань -->
+              <path d="M110 44 192 88 110 132 28 88z" fill="url(#h-top)"/>
+              <path d="M110 44 192 88 110 132 28 88z" fill="none" stroke="#e4ffb0" stroke-opacity=".35" stroke-width="2"/>
+              <path d="M60 84l18-10 12 6-18 10zM104 62l16-8 14 7-16 9zM132 98l16-9 10 5-16 9zM84 100l12-6 8 4-12 6z" fill="#4fae2e" opacity=".38"/>
+              <!-- Блик -->
+              <path d="M40 90 110 128" stroke="#fff" stroke-opacity=".28" stroke-width="3" stroke-linecap="round"/>
+              <!-- Частицы -->
+              <circle cx="30" cy="52" r="3" fill="#a3e635" opacity=".8"/>
+              <circle cx="196" cy="46" r="2" fill="#7dd3fc" opacity=".8"/>
+              <circle cx="186" cy="182" r="2.5" fill="#a3e635" opacity=".6"/>
+              <circle cx="44" cy="196" r="2" fill="#7dd3fc" opacity=".5"/>
+              <path d="M178 28l3 7 7 3-7 3-3 7-3-7-7-3 7-3z" fill="#facc15" opacity=".85"/>
+            </svg>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <button class="stat card" data-goto="mods">
+            <div class="stat-icon"><svg class="ic"><use href="#i-box"/></svg></div>
+            <div class="stat-label">Моды</div>
+            <div class="stat-value" id="statMods">—</div>
+            <div class="stat-sub" id="statModsSub">загрузка…</div>
+          </button>
+          <button class="stat card" data-goto="boost">
+            <div class="stat-icon green"><svg class="ic"><use href="#i-zap"/></svg></div>
+            <div class="stat-label">Многопоток</div>
+            <div class="stat-value" id="statBoost">—</div>
+            <div class="stat-sub" id="statBoostSub">проверка…</div>
+          </button>
+          <button class="stat card" data-goto="settings">
+            <div class="stat-icon cyan"><svg class="ic"><use href="#i-cpu"/></svg></div>
+            <div class="stat-label">Память</div>
+            <div class="stat-value" id="statRam">—</div>
+            <div class="stat-sub" id="statRamSub">выделено игре</div>
+          </button>
+          <button class="stat card" data-action="pick-version" id="statVersionCard" title="Нажмите, чтобы выбрать версию">
+            <div class="stat-icon amber"><svg class="ic"><use href="#i-shield"/></svg></div>
+            <div class="stat-label">Версия <span class="stat-pick">сменить</span></div>
+            <div class="stat-value" id="statVer">—</div>
+            <div class="stat-sub" id="statLoader">NeoForge</div>
+          </button>
+        </div>
+
+        <div class="home-grid">
+          <div class="card pad">
+            <div class="card-head"><h3>Многопоточные чанки</h3><span class="badge" id="homeBoostBadge">Проверка…</span></div>
+            <p class="muted" id="homeBoostText">C2ME распараллеливает генерацию, загрузку и освещение чанков. Один клик — нужные моды скачаются и настроятся сами.</p>
+            <div class="row-gap">
+              <button class="btn btn-accent-soft" id="btnHomeBoost"><svg class="ic"><use href="#i-zap"/></svg>Настроить многопоток</button>
+              <button class="btn btn-ghost" id="btnHomeAi"><svg class="ic"><use href="#i-sparkles"/></svg>Спросить ИИ</button>
+            </div>
+          </div>
+          <div class="card pad">
+            <div class="card-head"><h3>Быстрые действия</h3></div>
+            <div class="quick-grid">
+              <button class="quick" data-action="open-mods"><svg class="ic"><use href="#i-box"/></svg><span>Папка модов</span></button>
+              <button class="quick" data-action="open-logs"><svg class="ic"><use href="#i-folder"/></svg><span>Логи игры</span></button>
+              <button class="quick" data-action="backup"><svg class="ic"><use href="#i-archive"/></svg><span>Сделать бэкап</span></button>
+              <button class="quick" data-action="open-crashes"><svg class="ic"><use href="#i-alert"/></svg><span>Краш-репорты</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card pad home-server" id="homeServer">
+          <div class="card-head">
+            <h3><svg class="ic"><use href="#i-server"/></svg>Сервер для друзей</h3>
+            <div class="srv-head-actions">
+              <span class="badge" id="srvBadge">Выключен</span>
+              <button class="icon-btn" id="btnServerRefresh" type="button" title="Обновить состояние сервера" aria-label="Обновить состояние сервера"><svg class="ic"><use href="#i-refresh"/></svg></button>
+            </div>
+          </div>
+          <p class="muted srv-desc">Поднимите свой мир как сервер — друзья увидят его в списке друзей и смогут подключиться, даже пока вы не в игре. Мир и все постройки сохранятся, но в серверной игре вы зайдёте новым персонажем: инвентарь и достижения одиночной игры с собой не переносятся.</p>
+          <div class="srv-controls" id="srvControls">
+            <div class="srv-field srv-field-world">
+              <label class="srv-label" for="srvWorld">Мир</label>
+              <select class="select wide" id="srvWorld"></select>
+            </div>
+            <div class="srv-field srv-field-port">
+              <label class="srv-label" for="srvPort">Порт</label>
+              <input class="input" id="srvPort" type="number" min="1024" max="65535" step="1" value="25565" title="Порт сервера (по умолчанию 25565)">
+            </div>
+            <div class="srv-field srv-field-mem">
+              <label class="srv-label" for="srvMem">Память</label>
+              <select class="select" id="srvMem">
+                <option value="0">Авто</option>
+              </select>
+            </div>
+            <div class="srv-field srv-field-btn">
+              <button class="btn btn-primary" id="btnServerStart" type="button"><svg class="ic"><use href="#i-server"/></svg><span id="btnServerStartText">Запустить сервер</span></button>
+            </div>
+          </div>
+          <div class="srv-note hidden" id="srvEmpty"><svg class="ic"><use href="#i-info"/></svg><span id="srvEmptyText">В этой сборке пока нет миров. Зайдите в одиночную игру, создайте мир — и он появится здесь.</span></div>
+          <div class="srv-note hidden" id="srvNoJava"><svg class="ic"><use href="#i-alert"/></svg><span>Для этой сборки не найдена подходящая Java — выберите её в настройках, иначе сервер не запустится.</span></div>
+          <div class="srv-progress hidden" id="srvProgress"><span class="spinner"></span><div class="srv-progress-main"><b id="srvProgressText">Подготовка сервера…</b><span class="srv-progress-line" id="srvProgressLine"></span></div></div>
+          <div class="srv-error hidden" id="srvError"><svg class="ic"><use href="#i-alert"/></svg><div class="srv-error-text" id="srvErrorText"></div></div>
+          <div class="srv-running hidden" id="srvRunning">
+            <div class="srv-note hidden" id="srvOtherBuild"><svg class="ic"><use href="#i-info"/></svg><span id="srvOtherBuildText"></span></div>
+            <div class="srv-status-grid">
+              <div class="srv-status"><span class="srv-k">Мир</span><b id="srvRunWorld">—</b></div>
+              <div class="srv-status"><span class="srv-k">Игроки</span><b id="srvRunPlayers">0 / 20</b></div>
+              <div class="srv-status srv-status-wide"><span class="srv-k" id="srvRunAddrLabel">Адрес для друзей</span><b class="srv-addr" id="srvRunAddr">—</b></div>
+              <div class="srv-status srv-status-wide"><span class="srv-k">В вашей сети (LAN)</span><b class="srv-addr" id="srvRunLan">—</b></div>
+              <div class="srv-status srv-status-wide hidden" id="srvRunVpnWrap"><span class="srv-k" id="srvRunVpnLabel">Виртуальная сеть (Radmin VPN / ZeroTier)</span><b class="srv-addr" id="srvRunVpn">—</b></div>
+            </div>
+            <div class="srv-upnp" id="srvUpnp"></div>
+            <div class="srv-radmin" id="srvRadmin">
+              <div class="srv-radmin-head">
+                <div class="srv-radmin-title"><svg class="ic"><use href="#i-link"/></svg><b>Radmin VPN</b><span class="srv-radmin-badge" id="srvRadminBadge">проверяю…</span></div>
+                <div class="srv-radmin-actions">
+                  <button class="btn btn-ghost btn-sm hidden" id="btnRadminOpen" type="button"><svg class="ic"><use href="#i-external"/></svg>Открыть Radmin VPN</button>
+                  <button class="icon-btn" id="btnRadminRescan" type="button" title="Проверить Radmin VPN снова" aria-label="Проверить Radmin VPN снова"><svg class="ic"><use href="#i-refresh"/></svg></button>
+                </div>
+              </div>
+              <div class="srv-radmin-status" id="srvRadminStatus"><span class="spinner"></span><span>Проверяю Radmin VPN…</span></div>
+              <div class="srv-radmin-download hidden" id="srvRadminDownload">
+                <p class="srv-radmin-text">Radmin VPN не найден на этом компьютере. Установите его и войдите в свою сеть — лаунчер сам покажет адрес для друзей. Друзьям Radmin VPN тоже понадобится.</p>
+                <button class="btn btn-ghost btn-sm" id="btnRadminDownload" type="button"><svg class="ic"><use href="#i-download"/></svg>Скачать Radmin VPN</button>
+              </div>
+              <div class="srv-radmin-form hidden" id="srvRadminForm">
+                <label class="srv-label" for="srvRadminNet">Сеть Radmin VPN, в которой вы находитесь</label>
+                <div class="srv-radmin-row">
+                  <input class="input" id="srvRadminNet" list="srvRadminNets" type="text" maxlength="64" autocomplete="off" placeholder="Выберите сеть или введите название">
+                  <datalist id="srvRadminNets"></datalist>
+                  <button class="btn btn-ghost btn-sm" id="btnRadminCopyInvite" type="button"><svg class="ic"><use href="#i-copy"/></svg>Копировать приглашение</button>
+                </div>
+                <div class="srv-radmin-hint" id="srvRadminHint"></div>
+              </div>
+            </div>
+            <div class="row-gap srv-run-actions">
+              <button class="btn btn-ghost" id="btnServerCopy" type="button"><svg class="ic"><use href="#i-copy"/></svg>Копировать адрес</button>
+              <button class="btn btn-ghost" id="btnServerJoin" type="button"><svg class="ic"><use href="#i-play"/></svg>Подключиться самому</button>
+              <button class="btn btn-danger-soft" id="btnServerStop" type="button"><svg class="ic"><use href="#i-stop"/></svg>Остановить сервер</button>
+            </div>
+          </div>
+          <details class="srv-log-wrap hidden" id="srvLogWrap">
+            <summary>Лог сервера <span class="srv-log-file" id="srvLogFile"></span></summary>
+            <pre class="srv-log" id="srvLog"></pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- МОДЫ -->
+      <section class="page" id="page-mods">
+        <div class="card pad drop-card" id="modsDropCard">
+          <div class="drop-main">
+            <div class="drop-icon"><svg class="ic"><use href="#i-upload"/></svg></div>
+            <div class="drop-text">
+              <b>Перетащите .jar прямо сюда</b>
+              <span>или нажмите, чтобы выбрать файлы. Лаунчер сам проверит мод, версию игры и положит его в папку mods.</span>
+            </div>
+            <div class="drop-actions">
+              <button class="btn btn-primary" id="btnPickMods"><svg class="ic"><use href="#i-plus"/></svg>Выбрать файлы</button>
+              <button class="btn btn-ghost" id="btnPickFolder"><svg class="ic"><use href="#i-folder"/></svg>Из папки</button>
+            </div>
+          </div>
+          <div class="url-row">
+            <div class="url-input">
+              <svg class="ic"><use href="#i-link"/></svg>
+              <input id="modUrlInput" type="text" placeholder="Ссылка: modrinth.com/mod/… или прямая ссылка на .jar" spellcheck="false">
+            </div>
+            <button class="btn btn-accent" id="btnModUrl"><svg class="ic"><use href="#i-download"/></svg>Скачать</button>
+          </div>
+        </div>
+
+        <div class="list-toolbar">
+          <div class="search-box">
+            <svg class="ic"><use href="#i-search"/></svg>
+            <input id="modsFilter" type="text" placeholder="Поиск по установленным модам…" spellcheck="false">
+          </div>
+          <div class="toolbar-right">
+            <span class="muted" id="modsCountLabel"></span>
+            <button class="icon-btn" id="btnRefreshMods" title="Обновить список"><svg class="ic"><use href="#i-refresh"/></svg></button>
+          </div>
+        </div>
+
+        <div class="mods-list" id="modsList"></div>
+        <div class="empty hidden" id="modsEmpty"></div>
+      </section>
+
+      <!-- КАТАЛОГ -->
+      <section class="page" id="page-catalog">
+        <div class="catalog-head card pad">
+          <div class="catalog-search">
+            <svg class="ic"><use href="#i-search"/></svg>
+            <input id="catalogQuery" type="text" placeholder="Найти мод: create, jei, backpack…" spellcheck="false">
+          </div>
+          <select id="catalogSort" class="select" title="Сортировка">
+            <option value="relevance">По релевантности</option>
+            <option value="downloads">Популярные</option>
+            <option value="newest">Новые</option>
+            <option value="updated">Недавно обновлённые</option>
+          </select>
+          <button class="btn btn-primary" id="btnCatalogSearch">Найти</button>
+        </div>
+        <div class="catalog-meta">
+          <span id="catalogSummary">Популярные моды для Minecraft</span>
+        </div>
+        <div class="catalog-grid" id="catalogGrid"></div>
+        <div class="center"><button class="btn btn-ghost hidden" id="btnCatalogMore">Показать ещё</button></div>
+      </section>
+
+      <!-- ШЕЙДЕРЫ -->
+      <section class="page" id="page-shaders">
+        <div class="card iris-banner hidden" id="irisBanner">
+          <div class="iris-banner-info">
+            <div class="drop-icon"><svg class="ic"><use href="#i-sun"/></svg></div>
+            <div class="drop-text">
+              <b>Для шейдеров нужен Iris</b>
+              <span id="irisBannerText">В сборке его ещё нет. Лаунчер сам скачает Iris под вашу сборку — или он установится вместе с первым шейдером из каталога.</span>
+            </div>
+          </div>
+          <button class="btn btn-accent" id="btnInstallIris"><svg class="ic"><use href="#i-download"/></svg>Установить Iris</button>
+        </div>
+
+        <div class="card pad drop-card" id="shaderDropCard">
+          <div class="drop-main">
+            <div class="drop-icon"><svg class="ic"><use href="#i-upload"/></svg></div>
+            <div class="drop-text">
+              <b>Перетащите шейдер-пак (.zip) сюда</b>
+              <span>Архив с папкой shaders/ внутри попадёт в shaderpacks. Включить активный шейдер можно кнопкой «Включить» или переключателем.</span>
+            </div>
+            <div class="drop-actions">
+              <button class="btn btn-primary" id="btnPickShaders"><svg class="ic"><use href="#i-plus"/></svg>Выбрать файлы</button>
+            </div>
+          </div>
+          <div class="url-row">
+            <div class="url-input">
+              <svg class="ic"><use href="#i-link"/></svg>
+              <input id="shaderUrlInput" type="text" placeholder="Ссылка: modrinth.com/shader/… или прямая ссылка на .zip" spellcheck="false">
+            </div>
+            <button class="btn btn-accent" id="btnShaderUrl"><svg class="ic"><use href="#i-download"/></svg>Скачать</button>
+          </div>
+        </div>
+
+        <div class="list-toolbar">
+          <div class="search-box">
+            <svg class="ic"><use href="#i-search"/></svg>
+            <input id="shadersFilter" type="text" placeholder="Поиск по установленным шейдерам…" spellcheck="false">
+          </div>
+          <div class="toolbar-right">
+            <span class="muted" id="shadersCountLabel"></span>
+            <button class="icon-btn" data-open="shaders" title="Открыть папку shaderpacks"><svg class="ic"><use href="#i-folder"/></svg></button>
+            <button class="icon-btn" id="btnRefreshShaders" title="Обновить список"><svg class="ic"><use href="#i-refresh"/></svg></button>
+          </div>
+        </div>
+
+        <div class="mods-list" id="shadersList"></div>
+        <div class="empty hidden" id="shadersEmpty"></div>
+
+        <div class="catalog-block">
+          <div class="catalog-head card pad">
+            <div class="catalog-search">
+              <svg class="ic"><use href="#i-search"/></svg>
+              <input id="shaderQuery" type="text" placeholder="Каталог шейдеров Modrinth: complementary, low, potato, realistic…" spellcheck="false">
+            </div>
+            <select id="shaderSort" class="select" title="Сортировка">
+              <option value="relevance">По релевантности</option>
+              <option value="downloads">Популярные</option>
+              <option value="newest">Новые</option>
+              <option value="updated">Недавно обновлённые</option>
+            </select>
+            <button class="btn btn-primary" id="btnShaderSearch">Найти</button>
+          </div>
+          <div class="catalog-meta">
+            <span id="shaderSummary">Популярные шейдеры для Minecraft</span>
+          </div>
+          <div class="catalog-grid" id="shaderGrid"></div>
+          <div class="center"><button class="btn btn-ghost hidden" id="btnShaderMore">Показать ещё</button></div>
+        </div>
+      </section>
+
+      <!-- РЕСУРС-ПАКИ -->
+      <section class="page" id="page-packs">
+        <div class="card pad drop-card" id="packsDropCard">
+          <div class="drop-main">
+            <div class="drop-icon"><svg class="ic"><use href="#i-upload"/></svg></div>
+            <div class="drop-text">
+              <b>Перетащите ресурс-пак (.zip) сюда</b>
+              <span>Архив с pack.mcmeta внутри попадёт в resourcepacks. Кнопка «Включить в игре» добавит пак в options.txt и он появится в Minecraft.</span>
+            </div>
+            <div class="drop-actions">
+              <button class="btn btn-primary" id="btnPickPacks"><svg class="ic"><use href="#i-plus"/></svg>Выбрать файлы</button>
+            </div>
+          </div>
+          <div class="url-row">
+            <div class="url-input">
+              <svg class="ic"><use href="#i-link"/></svg>
+              <input id="packsUrlInput" type="text" placeholder="Ссылка: modrinth.com/resourcepack/… или прямая ссылка на .zip" spellcheck="false">
+            </div>
+            <button class="btn btn-accent" id="btnPacksUrl"><svg class="ic"><use href="#i-download"/></svg>Скачать</button>
+          </div>
+        </div>
+
+        <div class="list-toolbar">
+          <div class="search-box">
+            <svg class="ic"><use href="#i-search"/></svg>
+            <input id="packsFilter" type="text" placeholder="Поиск по установленным ресурс-пакам…" spellcheck="false">
+          </div>
+          <div class="toolbar-right">
+            <span class="muted" id="packsCountLabel"></span>
+            <button class="icon-btn" data-open="resourcepacks" title="Открыть папку resourcepacks"><svg class="ic"><use href="#i-folder"/></svg></button>
+            <button class="icon-btn" id="btnRefreshPacks" title="Обновить список"><svg class="ic"><use href="#i-refresh"/></svg></button>
+          </div>
+        </div>
+
+        <div class="mods-list" id="packsList"></div>
+        <div class="empty hidden" id="packsEmpty"></div>
+
+        <div class="catalog-block">
+          <div class="catalog-head card pad">
+            <div class="catalog-search">
+              <svg class="ic"><use href="#i-search"/></svg>
+              <input id="packQuery" type="text" placeholder="Каталог ресурс-паков Modrinth: medieval, faithful, 16x, vanilla-like…" spellcheck="false">
+            </div>
+            <select id="packSort" class="select" title="Сортировка">
+              <option value="relevance">По релевантности</option>
+              <option value="downloads">Популярные</option>
+              <option value="newest">Новые</option>
+              <option value="updated">Недавно обновлённые</option>
+            </select>
+            <button class="btn btn-primary" id="btnPackSearch">Найти</button>
+          </div>
+          <div class="catalog-meta">
+            <span id="packSummary">Популярные ресурс-паки для Minecraft</span>
+          </div>
+          <div class="catalog-grid" id="packGrid"></div>
+          <div class="center"><button class="btn btn-ghost hidden" id="btnPackMore">Показать ещё</button></div>
+        </div>
+      </section>
+
+      <!-- МНОГОПОТОК -->
+      <section class="page" id="page-boost">
+        <div class="hero card boost-hero">
+          <div class="hero-glow"></div>
+          <div class="boost-info">
+            <div class="eyebrow">Многопоточность</div>
+            <h2 class="hero-title" id="boostTitle">Многопоточный движок чанков</h2>
+            <p class="hero-sub" id="boostDesc">C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам скачает нужные версии под вашу сборку и настроит конфиг под ваш процессор.</p>
+            <div class="boost-cpu" id="boostCpu"><svg class="ic"><use href="#i-cpu"/></svg><span>Определение процессора…</span></div>
+            <div class="hero-actions">
+              <button class="btn btn-play" id="btnBoostApply"><svg class="ic"><use href="#i-zap"/></svg><span id="btnBoostApplyText">Включить многопоток</span></button>
+              <button class="btn btn-ghost hidden" id="btnBoostRollback"><svg class="ic"><use href="#i-back"/></svg>Откатить изменения</button>
+            </div>
+          </div>
+          <div class="boost-ring" id="boostRing">
+            <div class="ring-inner">
+              <svg class="ic big"><use href="#i-zap"/></svg>
+              <span id="boostRingState">Выкл</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card pad hidden" id="boostProgressCard">
+          <div class="card-head"><h3 id="boostProgressTitle">Настройка многопотока…</h3><span class="muted" id="boostProgressPercent"></span></div>
+          <div class="progress-bar"><div class="progress-fill" id="boostProgressFill"></div></div>
+          <div class="boost-progress-list" id="boostProgressList"></div>
+        </div>
+
+        <div class="card pad">
+          <div class="card-head"><h3>Что устанавливается</h3><span class="muted" id="boostInstalledLabel"></span></div>
+          <div class="comp-list" id="boostComponents"></div>
+        </div>
+
+        <div class="card pad" id="fpsCard">
+          <div class="card-head">
+            <div>
+              <h3 id="fpsTitle">Пресет FPS под ваш монитор</h3>
+              <p class="fps-sub" id="fpsDesc">Поднимает целевой FPS до частоты вашего монитора, отключает vsync и слегка снижает дистанцию симуляции и сущностей. Дальность прорисовки не повышается. Упор обычно в главный поток CPU (тик мира), поэтому максимальный FPS не гарантирован.</p>
+            </div>
+            <span class="badge" id="fpsBadge">…</span>
+          </div>
+          <div class="fps-grid" id="fpsStatus"></div>
+          <div class="row-gap fps-actions">
+            <button class="btn btn-primary btn-sm" id="btnFpsApply"><svg class="ic"><use href="#i-gpu"/></svg><span id="btnFpsApplyText">Применить пресет FPS</span></button>
+            <button class="btn btn-ghost btn-sm hidden" id="btnFpsRollback"><svg class="ic"><use href="#i-back"/></svg>Откатить пресет</button>
+          </div>
+          <div class="fps-backups" id="fpsBackups"></div>
+          <p class="field-hint">Реальный FPS проверяется только в игре (F3). Пресет меняет <code>options.txt</code> (vsync, maxFps) и <code>createfpsoptimizer-client.toml</code> (targetFps, дистанции); перед изменением создаётся резервная копия, откат возвращает всё как было.</p>
+        </div>
+
+        <div class="card pad">
+          <div class="card-head"><h3>Резервные копии</h3><span class="muted">Откат вернёт моды и c2me.toml как было</span></div>
+          <div id="boostBackups"></div>
+        </div>
+
+        <div class="note">
+          <svg class="ic"><use href="#i-info"/></svg>
+          <span>Честно: тик мира Minecraft всё равно идёт в одном главном потоке — это предел движка без его переписывания. C2ME распараллеливает генерацию, загрузку и освещение чанков, а остальные моды ускоряют рендер, логику и снижают потребление памяти.</span>
+        </div>
+      </section>
+
+      <!-- ИИ -->
+      <section class="page" id="page-ai">
+        <div class="chat card">
+          <div class="chat-head">
+            <div class="chat-title">
+              <div class="ai-avatar"><svg class="ic"><use href="#i-sparkles"/></svg></div>
+              <div>
+                <b>ИИ-помощник</b>
+                <span class="muted" id="aiSubtitle">Правит сборку словами: моды, шейдеры, ресурс-паки, конфиги</span>
+              </div>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="btnAiNew"><svg class="ic"><use href="#i-plus"/></svg>Новый чат</button>
+          </div>
+          <div class="ai-setup hidden" id="aiSetup">
+            <div class="ai-setup-icon"><svg class="ic"><use href="#i-sparkles"/></svg></div>
+            <div class="ai-setup-body">
+              <b id="aiSetupTitle">OpenCode не установлен</b>
+              <span class="muted" id="aiSetupText">Нейросеть в лаунчере работает через OpenCode — ИИ-движок, который лаунчер скачает с GitHub и установит сам. Один раз, около 130 МБ.</span>
+              <div class="ai-setup-progress hidden" id="aiSetupProgress">
+                <div class="ai-setup-bar"><div class="ai-setup-fill" id="aiSetupFill"></div></div>
+                <span class="ai-setup-progress-text" id="aiSetupProgressText">Скачиваю OpenCode…</span>
+              </div>
+              <div class="ai-setup-error hidden" id="aiSetupError"></div>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btnAiDownloadOpenCode" type="button"><svg class="ic"><use href="#i-download"/></svg><span id="btnAiDownloadOpenCodeText">Скачать OpenCode</span></button>
+          </div>
+          <div class="chat-messages" id="chatMessages"></div>
+          <div class="chat-input-wrap">
+            <div class="chat-input">
+              <textarea id="aiInput" rows="1" placeholder="Например: подбери лёгкие шейдеры, поставь ресурс-пак в стиле средневековья…"></textarea>
+              <button class="btn btn-primary btn-send" id="btnAiSend" title="Отправить"><svg class="ic"><use href="#i-send"/></svg></button>
+            </div>
+            <div class="chat-hint">Enter — отправить, Shift+Enter — новая строка. Перед первым сообщением лаунчер сам сделает резервную копию модов, шейдеров, ресурс-паков и конфигов.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- АНАЛИТИКА -->
+      <section class="page" id="page-analytics">
+        <div class="hero card perf-hero">
+          <div class="hero-glow"></div>
+          <div class="hero-left">
+            <div class="eyebrow">Аналитика производительности</div>
+            <h2 class="hero-title">Нагрузка на <span class="perf-c-cpu">CPU</span> и <span class="perf-c-gpu">GPU</span></h2>
+            <p class="hero-sub">Нажмите «Начать запись» — лаунчер начнёт записывать нагрузку на процессор и видеокарту, а в левом верхнем углу экрана появится оверлей, который остаётся видимым поверх игры. Так видно, сколько ресурсов реально ест сборка и что упирается в потолок.</p>
+            <div class="hero-actions">
+              <button class="btn btn-play perf-rec-btn" id="btnPerfRecord"><span class="rec-dot"></span><span id="btnPerfRecordText">Начать запись</span></button>
+              <button class="btn btn-ghost" id="btnPerfOverlay"><svg class="ic"><use href="#i-activity"/></svg><span id="btnPerfOverlayText">Показать оверлей</span></button>
+            </div>
+          </div>
+          <div class="perf-hero-side">
+            <div class="perf-now">
+              <div class="perf-now-row"><span class="perf-tag cpu">CPU</span><b id="perfHeroCpu">—</b></div>
+              <div class="perf-now-row"><span class="perf-tag gpu">GPU</span><b id="perfHeroGpu">—</b></div>
+              <div class="perf-now-sub" id="perfHeroSub">Запись не идёт</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="perf-top-grid">
+          <div class="card pad perf-metric">
+            <div class="perf-metric-head">
+              <div class="perf-metric-title">
+                <span class="perf-ico cpu"><svg class="ic"><use href="#i-cpu"/></svg></span>
+                <div><b>Процессор</b><span id="perfCpuName">—</span></div>
+              </div>
+              <span class="badge" id="perfCpuBadge">—</span>
+            </div>
+            <div class="perf-big"><span id="perfCpuVal">—</span><small>%</small></div>
+            <div class="perf-bar"><div class="perf-bar-fill cpu" id="perfCpuBar"></div></div>
+            <div class="perf-meta" id="perfCpuMeta">—</div>
+          </div>
+
+          <div class="card pad perf-metric">
+            <div class="perf-metric-head">
+              <div class="perf-metric-title">
+                <span class="perf-ico gpu"><svg class="ic"><use href="#i-gpu"/></svg></span>
+                <div><b>Видеокарта</b><span id="perfGpuName">—</span></div>
+              </div>
+              <span class="badge" id="perfGpuBadge">—</span>
+            </div>
+            <div class="perf-big"><span id="perfGpuVal">—</span><small>%</small></div>
+            <div class="perf-bar"><div class="perf-bar-fill gpu" id="perfGpuBar"></div></div>
+            <div class="perf-meta" id="perfGpuMeta">—</div>
+          </div>
+
+          <div class="card pad perf-metric">
+            <div class="perf-metric-head">
+              <div class="perf-metric-title">
+                <span class="perf-ico ram"><svg class="ic"><use href="#i-ram"/></svg></span>
+                <div><b>Оперативная память</b><span id="perfRamName">вся система</span></div>
+              </div>
+              <span class="badge" id="perfRamBadge">ОЗУ</span>
+            </div>
+            <div class="perf-big"><span id="perfRamVal">—</span><small>%</small></div>
+            <div class="perf-bar"><div class="perf-bar-fill ram" id="perfRamBar"></div></div>
+            <div class="perf-meta" id="perfRamMeta">—</div>
+          </div>
+        </div>
+
+        <div class="card pad perf-chart-card">
+          <div class="card-head perf-chart-head">
+            <div class="perf-chart-head-left">
+              <h3 id="perfChartTitle">График нагрузки</h3>
+              <div class="perf-tabs">
+                <button class="perf-tab active" id="perfChartTabLive">Сейчас</button>
+                <button class="perf-tab hidden" id="perfChartTabRec">Итог записи</button>
+              </div>
+            </div>
+            <div class="perf-legend">
+              <span class="perf-leg cpu"><i></i>CPU</span>
+              <span class="perf-leg gpu"><i></i>GPU</span>
+            </div>
+          </div>
+          <div class="perf-chart-wrap">
+            <div class="perf-chart-y"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+            <div class="perf-chart-plot">
+              <svg id="perfChart" class="perf-chart" viewBox="0 0 720 200" preserveAspectRatio="none" aria-label="График нагрузки CPU и GPU"></svg>
+              <div class="perf-chart-empty" id="perfChartEmpty">Нажмите «Начать запись» или включите оверлей — здесь появится график нагрузки CPU и GPU.</div>
+            </div>
+          </div>
+          <div class="perf-chart-foot"><span id="perfChartStart">—</span><span class="badge" id="perfChartBadge">ожидание</span><span id="perfChartEnd">—</span></div>
+        </div>
+
+        <div class="perf-bottom-grid">
+          <div class="card pad">
+            <div class="card-head"><h3>Итоги записи</h3><span class="badge" id="perfSummaryBadge">—</span></div>
+            <div id="perfSummaryBody" class="perf-summary-empty">Пока нет записей. Во время игры видно, что упирается в потолок — процессор или видеокарта, — и сколько ресурсов сборка ест в среднем и на пике.</div>
+          </div>
+          <div class="card pad">
+            <div class="card-head"><h3>Настройки аналитики</h3></div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Оверлей поверх игры</div>
+                <div class="field-hint">Компактный виджет в левом верхнем углу экрана: CPU, GPU, температура, VRAM и время записи. Виден поверх окна Minecraft; кнопки записи и закрытия работают при наведении.</div>
+              </div>
+              <label class="switch" title="Оверлей поверх игры"><input type="checkbox" id="perfOverlayToggle"><span></span></label>
+            </div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Автоматически записывать при запуске игры</div>
+                <div class="field-hint">Запись и оверлей включатся сами при старте Minecraft и выключатся, когда игра закроется. Итог сохранится в списке ниже.</div>
+              </div>
+              <label class="switch" title="Автозапись при запуске игры"><input type="checkbox" id="perfAutoRecord"><span></span></label>
+            </div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Папка записей</div>
+                <div class="field-hint">Каждая запись хранится отдельным JSON-файлом: все замеры по секундам и итоговая сводка.</div>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btnPerfFolder"><svg class="ic"><use href="#i-folder"/></svg>Открыть</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card pad">
+          <div class="card-head"><h3>Сохранённые записи</h3><span class="muted" id="perfRecordsCount"></span></div>
+          <div id="perfRecords" class="perf-records"></div>
+        </div>
+
+        <div class="note">
+          <svg class="ic"><use href="#i-info"/></svg>
+          <span>Нагрузка на GPU снимается через nvidia-smi (видеокарты NVIDIA). Если драйвер не отдаёт данные, график GPU остаётся пустым, а CPU и память продолжают записываться. Нагрузка — не то же самое, что FPS: 100% GPU означает, что видеокарта работает на пределе, а низкие проценты при низком FPS — что упор в тик мира, моды или ограничение кадров.</span>
+        </div>
+      </section>
+
+      <!-- НАСТРОЙКИ -->
+      <section class="page" id="page-settings">
+        <div class="settings-grid">
+          <div class="card pad span-2">
+            <div class="card-head"><h3>Оформление интерфейса</h3><span class="badge ok" id="uiThemeLabel">Dodge</span></div>
+            <div class="theme-grid" id="uiThemes"></div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Свой цвет акцента</div>
+                <div class="field-hint">Кнопки, подсветка, активные пункты меню и свечение фона. Если не трогать — используется цвет выбранной темы.</div>
+              </div>
+              <div class="row-gap">
+                <input type="color" id="uiAccent" class="color-input" value="#ff2b36" title="Выбрать цвет акцента">
+                <button class="btn btn-ghost btn-sm" id="btnResetAccent">Сбросить</button>
+              </div>
+            </div>
+            <div class="ui-row">
+              <div style="flex:1">
+                <div class="ui-row-title">Прозрачность панелей <span class="badge" id="uiGlassLabel">82%</span></div>
+                <input type="range" id="uiGlass" class="range" min="35" max="100" step="1" value="82">
+                <div class="field-hint">Чем меньше процент, тем сильнее панели пропускают фоновое свечение — стеклянный эффект.</div>
+              </div>
+            </div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Стеклянные панели и увеличение при наведении <span class="badge ok">как в macOS</span></div>
+                <div class="field-hint">Карточки, плитки и иконки меню становятся стеклянными, а при наведении плавно выдвигаются вперёд и чуть увеличиваются — как иконки в доке macOS.</div>
+              </div>
+              <label class="switch" title="Стеклянные панели и увеличение при наведении"><input type="checkbox" id="uiGlassHover" checked><span></span></label>
+            </div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Прозрачные иконки меню</div>
+                <div class="field-hint">Значки в боковой панели становятся полупрозрачными и ярче проявляются при наведении и выборе.</div>
+              </div>
+              <label class="switch" title="Прозрачные иконки меню"><input type="checkbox" id="uiTransparentIcons"><span></span></label>
+            </div>
+            <div class="ui-row">
+              <div>
+                <div class="ui-row-title">Компактная боковая панель</div>
+                <div class="field-hint">В меню остаются только иконки — больше места для каталога и списков. Подсказки появляются при наведении.</div>
+              </div>
+              <label class="switch" title="Компактная боковая панель"><input type="checkbox" id="uiCompactSidebar"><span></span></label>
+            </div>
+          </div>
+
+          <div class="card pad">
+            <div class="card-head"><h3>Игрок</h3></div>
+            <label class="field">
+              <span class="field-label">Никнейм</span>
+              <input class="input" id="setNickname" type="text" maxlength="32" spellcheck="false">
+              <span class="field-hint" id="setNicknameHint">Ник активного аккаунта — меняется и здесь, и в списке аккаунтов (ПКМ по карточке игрока слева внизу). Для одиночной игры и серверов без лицензии, UUID подбирается автоматически.</span>
+            </label>
+          </div>
+
+          <div class="card pad">
+            <div class="card-head"><h3>Оперативная память</h3><span class="badge" id="setRamLabel">…</span></div>
+            <input type="range" id="setRam" class="range" min="2048" max="16384" step="512">
+            <div class="range-scale"><span>2 ГБ</span><span id="setRamTotal">определяем…</span><span id="setRamMax">…</span></div>
+            <p class="field-hint">Выделяйте столько памяти, сколько нужно сборке: Java резервирует выделенный объём целиком, поэтому слишком много давать не стоит.</p>
+          </div>
+
+          <div class="card pad">
+            <div class="card-head"><h3>Java</h3><span class="badge" id="setJavaBadge">авто</span></div>
+            <div class="path-box" id="setJavaPath">определяется…</div>
+            <div class="row-gap">
+              <button class="btn btn-ghost btn-sm" id="btnPickJava"><svg class="ic"><use href="#i-folder"/></svg>Выбрать java.exe</button>
+              <button class="btn btn-ghost btn-sm" id="btnResetJava"><svg class="ic"><use href="#i-back"/></svg>Автоподбор</button>
+            </div>
+          </div>
+
+          <div class="card pad" id="updCard">
+            <div class="card-head"><h3>Обновления</h3><span class="badge cyan" id="updBadge">Сборка №…</span></div>
+            <div class="upd-status" id="updStatus">Проверяю обновления…</div>
+            <div class="upd-progress hidden" id="updProgress"><div class="upd-progress-bar" id="updProgressBar"></div></div>
+            <div class="upd-notes hidden" id="updNotesBox"></div>
+            <div class="row-gap">
+              <button class="btn btn-primary btn-sm hidden" id="btnUpdInstall" type="button"><svg class="ic"><use href="#i-download"/></svg><span id="btnUpdInstallText">Обновить и перезапустить</span></button>
+              <button class="btn btn-ghost btn-sm" id="btnUpdCheck" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Проверить обновления</button>
+              <button class="btn btn-ghost btn-sm hidden" id="btnUpdPostpone" type="button">Позже</button>
+              <button class="btn btn-ghost btn-sm" id="btnUpdReleases" type="button"><svg class="ic"><use href="#i-external"/></svg>Релизы на GitHub</button>
+            </div>
+            <div class="upd-row">
+              <div><b>Автообновления</b><div class="field-hint">При запуске лаунчер сам проверяет новые сборки, скачивает их в фоне и предлагает обновиться.</div></div>
+              <label class="switch" title="Автообновления"><input type="checkbox" id="updAuto" checked><span></span></label>
+            </div>
+            <div class="upd-author">
+              <div class="upd-author-head">
+                <div class="upd-author-title"><svg class="ic"><use href="#i-upload"/></svg><b>Публикация обновлений</b></div>
+                <span class="badge" id="updTokenBadge">токен не задан</span>
+              </div>
+              <div class="field-hint">Для автора: сборка с этим EXE и номером появится в GitHub Releases, а остальные лаунчеры увидят её и обновятся сами. Номер сборки растёт с каждым релизом.</div>
+              <div class="upd-token-row">
+                <input class="input" id="updTokenInput" type="password" autocomplete="off" placeholder="GitHub token (ghp_… или github_pat_…)">
+                <button class="btn btn-ghost btn-sm" id="btnUpdToken" type="button">Сохранить токен</button>
+                <button class="btn btn-ghost btn-sm hidden" id="btnUpdForgetToken" type="button">Забыть</button>
+              </div>
+              <div class="field-hint" id="updTokenStatus"></div>
+              <label class="field-label" for="updNotes">Что нового в сборке <span id="updPublishBuild"></span></label>
+              <textarea class="input upd-notes-input" id="updNotes" rows="3" maxlength="4000" placeholder="Например: исправлено подключение к мирам 1.12.2, скины теперь работают без сторонних модов…"></textarea>
+              <div class="upd-exe-row">
+                <div class="upd-exe-path" id="updExePath">EXE определяется…</div>
+                <button class="btn btn-ghost btn-sm" id="btnUpdPickExe" type="button"><svg class="ic"><use href="#i-folder"/></svg>Выбрать EXE</button>
+              </div>
+              <div class="row-gap">
+                <button class="btn btn-primary btn-sm" id="btnUpdPublish" type="button"><svg class="ic"><use href="#i-upload"/></svg><span id="btnUpdPublishText">Опубликовать сборку</span></button>
+              </div>
+              <div class="field-hint" id="updPublishInfo"></div>
+            </div>
+          </div>
+
+          <div class="card pad">
+            <div class="card-head"><h3>Сборка Minecraft</h3></div>
+            <label class="field">
+              <span class="field-label">Папка .minecraft</span>
+              <div class="path-row"><div class="path-box" id="setMcDir">—</div><button class="btn btn-ghost btn-sm" id="btnPickMcDir">Изменить</button></div>
+            </label>
+            <label class="field">
+              <span class="field-label">Версия (профиль)</span>
+              <select id="setVersion" class="select wide"></select>
+            </label>
+            <div class="row-gap">
+              <button class="btn btn-ghost btn-sm" data-open="instance"><svg class="ic"><use href="#i-external"/></svg>Открыть папку сборки</button>
+              <button class="btn btn-ghost btn-sm" id="btnIntegrity"><svg class="ic"><use href="#i-shield"/></svg>Проверить целостность</button>
+            </div>
+            <div class="integrity-result hidden" id="integrityResult"></div>
+          </div>
+
+          <div class="card pad">
+            <div class="card-head"><h3>Многопоток</h3></div>
+            <label class="field">
+              <span class="field-label">Рабочих потоков C2ME</span>
+              <select id="setBoostThreads" class="select wide">
+                <option value="0">Авто (рекомендуется)</option>
+              </select>
+              <span class="field-hint" id="setBoostThreadsHint">Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора.</span>
+            </label>
+          </div>
+
+          <div class="card pad">
+            <div class="card-head"><h3>Резервные копии и папки</h3></div>
+            <div class="quick-grid">
+              <button class="quick" data-action="backup"><svg class="ic"><use href="#i-archive"/></svg><span>Сделать бэкап</span></button>
+              <button class="quick" data-open="backups"><svg class="ic"><use href="#i-folder"/></svg><span>Папка бэкапов</span></button>
+              <button class="quick" data-open="config"><svg class="ic"><use href="#i-sliders"/></svg><span>Папка конфигов</span></button>
+              <button class="quick" data-open="mc"><svg class="ic"><use href="#i-folder"/></svg><span>Папка .minecraft</span></button>
+            </div>
+            <p class="field-hint" style="margin-top:14px">Бэкапы складываются в <code>launcher-backups</code> внутри сборки. Восстановить вручную: распаковать <code>mods/</code>, <code>config/</code>, <code>shaderpacks/</code>, <code>resourcepacks/</code> и <code>options.txt</code> из архива в папку сборки.</p>
+          </div>
+
+          <div class="card pad span-2 migration-card" id="migrationCard">
+            <div class="card-head"><h3>Перенос из другого лаунчера</h3><span class="badge" id="migrationBadge">не проверялось</span></div>
+            <p class="field-hint migration-intro">Найдите на этом компьютере другой лаунчер Minecraft (TLauncher, официальный, PrismLauncher, MultiMC, Modrinth App, CurseForge и другие), перенесите в эту сборку его аккаунты и все миры. Миры копируются без перезаписи: если имя совпадает, новый получит приписку «(перенос 1)».</p>
+            <div class="row-gap migration-top">
+              <button class="btn btn-primary" id="btnMigrationDetect" type="button"><svg class="ic"><use href="#i-search"/></svg><span id="btnMigrationDetectText">Найти другие лаунчеры</span></button>
+              <span class="field-hint">Поиск идёт только по стандартным папкам лаунчеров и ничего не меняет на диске.</span>
+            </div>
+            <div id="migrationState" class="migration-state"></div>
+            <div id="migrationSources" class="migration-sources hidden"></div>
+            <div id="migrationResult" class="migration-result hidden"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- СКИНЫ И ПЛАЩИ -->
+      <section class="page" id="page-skins">
+        <div class="card pad skins-hero">
+          <div class="skins-hero-info">
+            <div class="eyebrow">Внешний вид</div>
+            <h2 class="hero-title">Скины и плащи</h2>
+            <p class="hero-sub">Выберите скин из библиотеки или каталога, сгенерируйте по описанию, импортируйте PNG, найдите по нику или вставьте ссылку. Применение идёт через CustomSkinLoader: лаунчер сам установит и включит его в выбранной сборке (включая старые версии вроде 1.12.2), а скин подставится для вашего ника при входе в игру.</p>
+            <div class="skins-status" id="skinsStatus"></div>
+            <div class="skins-hero-actions">
+              <button class="btn btn-primary" id="btnOpenSkinGen"><svg class="ic"><use href="#i-wand"/></svg>Сгенерировать по описанию</button>
+              <button class="btn btn-ghost" id="btnSkinImport"><svg class="ic"><use href="#i-upload"/></svg>Импортировать PNG</button>
+            </div>
+            <div class="skins-lookup-row">
+              <input class="input" id="skinNickInput" maxlength="16" placeholder="Ник игрока (Mojang), например Notch" autocomplete="off" spellcheck="false">
+              <button class="btn btn-ghost" id="btnSkinLookup"><svg class="ic"><use href="#i-search"/></svg>Найти по нику</button>
+            </div>
+            <div class="note" style="margin-top:0">
+              <svg class="ic"><use href="#i-info"/></svg>
+              <span>Скин виден на этом компьютере, а также другим игрокам, если у них тоже стоит CustomSkinLoader (лаунчер ставит его автоматически). После применения перезапустите игру или введите <code>/csl reload</code> в чате.</span>
+            </div>
+          </div>
+          <div class="skins-preview-wrap">
+            <div class="skins-preview-stage">
+              <div class="skins-preview-col">
+                <canvas id="skinsPreview" width="256" height="236" title="Предпросмотр выбранного скина (2D)"></canvas>
+                <span class="skins-preview-sub">2D · спереди и сзади</span>
+              </div>
+              <div class="skins-preview-col">
+                <div class="skin3d-stage" id="skin3dStage" title="3D-предпросмотр — потяните мышкой, чтобы повернуть">
+                  <div class="skin3d-spin" id="skin3dSpin"><div class="skin3d" id="skin3d"></div></div>
+                  <span class="skin3d-empty" id="skin3dEmpty">Здесь появится 3D-модель</span>
+                </div>
+                <span class="skins-preview-sub">3D · потяните, чтобы повернуть</span>
+              </div>
+            </div>
+            <span class="skins-preview-label" id="skinsPreviewLabel">Предпросмотр</span>
+            <div class="skins-preview-actions">
+              <button class="btn btn-primary" id="btnSkinApplySelected" disabled><svg class="ic"><use href="#i-check"/></svg>Применить выбранный</button>
+              <button class="btn btn-ghost" id="btnSkinExport"><svg class="ic"><use href="#i-download"/></svg>Экспортировать</button>
+            </div>
+            <div class="skins-url-row">
+              <input class="input" id="skinUrlInput" placeholder="Ссылка на скин: https://…/skin.png или страница скина" autocomplete="off" spellcheck="false">
+              <button class="btn btn-ghost" id="btnSkinUrl"><svg class="ic"><use href="#i-link"/></svg>Скачать по ссылке</button>
+            </div>
+            <p class="field-hint skins-url-hint">Прямая ссылка на PNG 64×64 (или 64×32), страница скина minecraftskins.net либо любая страница, где есть картинка скина. Файл попадёт в библиотеку.</p>
+          </div>
+        </div>
+
+        <button class="skin-catalog-bar" id="btnOpenCatalog" type="button">
+          <span class="skin-catalog-ico"><svg class="ic"><use href="#i-shirt"/></svg></span>
+          <span class="skin-catalog-text">
+            <b>Каталог скинов</b>
+            <span>Готовые скины с minecraftskins.net — новые, фэнтези, мобы, игры, кино и другие. Нажмите, чтобы открыть каталог.</span>
+          </span>
+          <span class="btn btn-primary skin-catalog-open"><svg class="ic"><use href="#i-chev"/></svg>Открыть каталог</span>
+        </button>
+
+        <div class="card pad">
+          <div class="card-head">
+            <h3>Моя библиотека</h3>
+            <span class="muted" id="skinsCount"></span>
+          </div>
+          <div class="skins-applied hidden" id="skinsApplied"></div>
+          <div class="skins-grid" id="skinsGrid"></div>
+          <div class="empty hidden" id="skinsEmpty">
+            <b>Библиотека пока пуста</b><br>
+            <span>Сгенерируйте скин по описанию, найдите по нику, вставьте ссылку или импортируйте PNG — он появится здесь.</span>
+          </div>
+        </div>
+      </section>
+
+            <!-- ДРУЗЬЯ -->
+      <section class="page" id="page-friends">
+        <div class="social-top">
+          <div class="card pad social-me-card">
+            <div class="eyebrow">Мой профиль</div>
+            <div class="social-me-head">
+              <div class="social-me-avatar" id="meAvatar">K</div>
+              <div class="social-me-main">
+                <div class="social-me-name" id="meNick">…</div>
+                <div class="social-id-row">
+                  <span class="social-id-label">Мой ID</span>
+                  <code class="social-id" id="meId">KM-…</code>
+                  <button class="btn btn-ghost btn-sm" id="btnCopyId" title="Скопировать ID в буфер обмена"><svg class="ic"><use href="#i-copy"/></svg>Копировать</button>
+                </div>
+                <div class="social-me-status" id="meStatus"></div>
+              </div>
+            </div>
+            <label class="social-bio-label" for="meBioInput">Статус / о себе <span>его видят друзья в вашем профиле</span></label>
+            <div class="social-bio-row">
+              <textarea id="meBioInput" class="input social-bio" rows="2" maxlength="140" placeholder="Например: играю по вечерам, люблю красивые шейдеры…"></textarea>
+              <button class="btn btn-primary" id="btnSaveBio">Сохранить</button>
+            </div>
+            <div class="social-me-stats" id="meStats"></div>
+          </div>
+          <div class="card pad social-add-card">
+            <div class="eyebrow">Добавить друга</div>
+            <h3 class="social-add-title">По ID лаунчера</h3>
+            <p class="social-add-sub">У каждого, у кого установлен Kotomarh Launcher, есть постоянный ID вида <code>KM-XXXX-XXXX-XXXX</code>. Попросите друга открыть вкладку «Друзья», нажать «Копировать» и вставьте ID сюда.</p>
+            <div class="social-add-row">
+              <input class="input" id="friendIdInput" maxlength="20" placeholder="KM-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+              <button class="btn btn-primary" id="btnFriendAdd"><svg class="ic"><use href="#i-plus"/></svg>Добавить</button>
+            </div>
+            <div class="note social-note">
+              <svg class="ic"><use href="#i-info"/></svg>
+              <span id="friendsNote">Друзья, статусы и сообщения идут через публичный релей ntfy.sh. ID — случайный адрес вашего лаунчера (не приватный ключ).</span>
+            </div>
+          </div>
+        </div>
+        <div class="card pad social-friends-card">
+          <div class="card-head"><h3>Мои друзья</h3><span class="muted" id="friendsCount"></span></div>
+          <div class="friends-list" id="friendsList"></div>
+          <div class="empty hidden" id="friendsEmpty">
+            <b>Пока никого нет</b><br>
+            <span>Вставьте ID друга в поле выше и нажмите «Добавить». Как только у друга будет открыт лаунчер, он появится в списке — с ником, сборкой и статусом.</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="details-backdrop hidden" id="detailsModal" role="dialog" aria-modal="true" aria-labelledby="detailsTitle">
+  <div class="details-card" id="detailsCard">
+    <button class="icon-btn details-close" id="detailsClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="details-body" id="detailsBody"></div>
+  </div>
+</div>
+
+<!-- ГЕНЕРАТОР СКИНОВ (отдельное всплывающее окно) -->
+<div class="details-backdrop hidden" id="skinGenModal" role="dialog" aria-modal="true" aria-labelledby="skinGenTitle">
+  <div class="details-card skin-gen-card">
+    <button class="icon-btn details-close" id="skinGenClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="eyebrow">Генератор скинов</div>
+    <h2 class="skin-gen-title" id="skinGenTitle">Сгенерировать по описанию</h2>
+    <p class="field-hint">Опишите образ, цвета и стиль — генератор нарисует скин 64×64. Результат появится в предпросмотре и в библиотеке.</p>
+    <textarea class="input skins-prompt" id="skinPrompt" rows="4" maxlength="400" placeholder="Например: тёмный рыцарь в чёрной броне с алыми глазами, рыцарь в серебряной броне, красный дракон, кот в очках…"></textarea>
+    <div class="row-gap skins-gen-row">
+      <select class="select skins-select" id="skinModel" title="Модель рук">
+        <option value="">Модель: авто</option>
+        <option value="wide">Широкие руки (classic)</option>
+        <option value="slim">Тонкие руки (slim)</option>
+      </select>
+      <button class="btn btn-primary" id="btnSkinGenerate"><svg class="ic"><use href="#i-wand"/></svg>Сгенерировать скин</button>
+    </div>
+    <div class="skins-examples-label">Примеры — нажмите, чтобы сгенерировать:</div>
+    <div class="skins-examples" id="skinPromptExamples"></div>
+    <p class="field-hint">Генератор алгоритмический, а не нейросеть: он разбирает ключевые слова (образ, цвета, стиль), подбирает палитру и рисует скин по UV-развёртке Minecraft 64×64. Чем конкретнее описание, тем точнее результат.</p>
+  </div>
+</div>
+
+<!-- КАТАЛОГ СКИНОВ (выдвижная снизу панель) -->
+<div class="sheet-backdrop hidden" id="skinCatalogSheet" role="dialog" aria-modal="true" aria-labelledby="catTitle">
+  <div class="sheet-panel" id="catPanel">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <div class="sheet-head-info">
+        <div class="eyebrow">Готовые скины</div>
+        <h2 id="catTitle">Каталог скинов</h2>
+        <p class="sheet-sub" id="catSource">Скины с сайта minecraftskins.net: выберите подходящий, примерьте и примените.</p>
+      </div>
+      <div class="sheet-head-actions">
+        <div class="sheet-search">
+          <svg class="ic"><use href="#i-search"/></svg>
+          <input class="input" id="catSearchInput" maxlength="60" placeholder="Поиск: рыцарь, дракон, кот…" autocomplete="off" spellcheck="false">
+          <button class="btn btn-primary btn-sm" id="btnCatSearch">Найти</button>
+        </div>
+        <button class="icon-btn sheet-close" id="catClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div class="sheet-tabs" id="catTabs"></div>
+    <div class="sheet-body">
+      <div class="cat-status" id="catStatus"></div>
+      <div class="cat-grid" id="catGrid"></div>
+      <div class="cat-more-wrap">
+        <button class="btn btn-ghost hidden" id="catMore"><svg class="ic"><use href="#i-refresh"/></svg>Показать ещё</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Контекстное меню аккаунтов (ПКМ по карточке игрока в левом нижнем углу) -->
+  <div id="accountMenu" class="ctx-menu account-menu hidden" role="menu" aria-label="Аккаунты"></div>
+
+  <!-- Контекстное меню друга -->
+  <div id="friendMenu" class="ctx-menu hidden" role="menu"></div>
+
+  <!-- Профиль друга -->
+  <div id="friendModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Профиль друга">
+    <div class="details-card friend-modal-card">
+      <button class="icon-btn details-close" id="friendModalClose" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div id="friendModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Чат с другом -->
+  <div id="chatModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Чат">
+    <div class="details-card sc-card">
+      <div class="sc-head">
+        <span class="friend-avatar sm" id="chatAvatar"></span>
+        <div class="sc-head-info">
+          <div class="sc-nick" id="chatNick"></div>
+          <div class="sc-sub" id="chatSub"></div>
+        </div>
+        <button class="icon-btn" id="chatClose" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="sc-messages" id="socChatMessages"></div>
+      <div class="sc-input-row">
+        <textarea id="chatInput" class="input sc-input" rows="1" maxlength="1500" placeholder="Написать сообщение…"></textarea>
+        <button class="btn btn-primary" id="btnChatSend"><svg class="ic"><use href="#i-send"/></svg>Отправить</button>
+      </div>
+      <div class="sc-hint">Enter — отправить, Shift+Enter — перенос строки. Сообщения идут через релей ntfy.sh; пока лаунчер друга закрыт, он увидит их при следующем запуске.</div>
+    </div>
+  </div>
+
+  <!-- Присоединение к миру друга -->
+  <div id="joinModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Подключение к другу">
+    <div class="details-card join-card">
+      <button class="icon-btn details-close" id="joinClose" title="Закрыть"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div id="joinBody"></div>
+    </div>
+  </div>
+
+  <!-- Аккаунты игрока -->
+  <div id="accountModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="accountTitle">
+    <div class="details-card account-card">
+      <button class="icon-btn details-close" id="accountClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div class="eyebrow">Аккаунты</div>
+      <h2 class="account-title" id="accountTitle">Аккаунты Minecraft</h2>
+      <p class="account-sub">Можно играть и с офлайн-аккаунтом (пиратка), и с официальным аккаунтом Майкрософт: офлайн использует только никнейм, а официальный открывает доступ к лицензионным серверам, своему нику и скинам. Переключить аккаунт можно и правой кнопкой мыши по карточке игрока в левом нижнем углу.</p>
+      <div class="account-list" id="accountList"></div>
+      <div class="account-add">
+        <div class="account-add-title">Добавить офлайн-аккаунт (без Майкрософт)</div>
+        <div class="account-add-row">
+          <label class="acc-field acc-field-nick"><span>Никнейм *</span><input class="input" id="newAccountNick" type="text" maxlength="16" placeholder="3–16 символов" autocomplete="off" spellcheck="false"></label>
+          <label class="acc-field"><span>Логин</span><input class="input" id="newAccountLogin" type="text" maxlength="64" placeholder="необязательно" autocomplete="off" spellcheck="false"></label>
+          <label class="acc-field"><span>Пароль</span><input class="input" id="newAccountPass" type="password" maxlength="128" placeholder="необязательно" autocomplete="new-password"></label>
+        </div>
+        <div class="account-add-actions">
+          <button class="btn btn-primary" id="btnAccountAdd" type="button"><svg class="ic"><use href="#i-plus"/></svg>Добавить и войти</button>
+        </div>
+        <div class="field-hint">Никнейм — латинские буквы, цифры и «_», от 3 до 16 символов; именно он используется в игре. Логин и пароль можно не указывать: в офлайн-режиме Minecraft их не проверяет. Если заполните — они сохранятся только на этом компьютере (для вашего удобства) и никуда не отправляются. Новый аккаунт сразу станет активным.</div>
+      </div>
+      <div class="account-or"><span>или официальный аккаунт</span></div>
+      <div class="account-ms" id="accountMicrosoft">
+        <div class="account-ms-head">
+          <span class="ms-logo" aria-hidden="true"><svg viewBox="0 0 21 21" width="22" height="22"><path fill="#f25022" d="M0 0h10v10H0z"/><path fill="#7fba00" d="M11 0h10v10H11z"/><path fill="#00a4ef" d="M0 11h10v10H0z"/><path fill="#ffb900" d="M11 11h10v10H11z"/></svg></span>
+          <div class="account-ms-copy">
+            <div class="account-add-title">Войти через Майкрософт</div>
+            <div class="field-hint">Откроется отдельное окно входа Майкрософт — пароль вводится только на сайте Майкрософт и лаунчеру не передаётся. После входа лаунчер получит официальный профиль Minecraft Java Edition и сразу сделает его активным.</div>
+          </div>
+        </div>
+        <div class="account-ms-actions">
+          <button class="btn btn-ms" id="btnMicrosoftLogin" type="button"><span class="ms-logo ms-logo-btn" aria-hidden="true"><svg viewBox="0 0 21 21" width="18" height="18"><path fill="#f25022" d="M0 0h10v10H0z"/><path fill="#7fba00" d="M11 0h10v10H11z"/><path fill="#00a4ef" d="M0 11h10v10H0z"/><path fill="#ffb900" d="M11 11h10v10H11z"/></svg></span><span id="btnMicrosoftLoginText">Войти через Майкрософт</span></button>
+        </div>
+        <div class="ms-login-status hidden" id="msLoginStatus" role="status" aria-live="polite"></div>
+        <div class="field-hint">Нужны купленная Minecraft Java Edition и профиль Minecraft. Сессия хранится на этом компьютере в зашифрованном виде и обновляется автоматически. Ник официального аккаунта меняется только на сайте Minecraft. Повторный вход в тот же аккаунт обновляет его, а не создаёт новый.</div>
+      </div>
+      <div class="account-note">
+        <svg class="ic"><use href="#i-id"/></svg>
+        <span>У каждого аккаунта свой ID в «Друзьях», свои друзья, чаты и статистика. Переключитесь на другой аккаунт — и соцсеть тоже переключится на его профиль.</span>
+      </div>
+      <div class="account-second">
+        <button class="btn btn-ghost btn-sm" id="btnSecondWindow" type="button"><svg class="ic"><use href="#i-users"/></svg>Открыть второе окно для проверки</button>
+        <span class="field-hint">Запустит второй лаунчер с отдельным профилем и своим ID — добавьте его ID в друзья (и свой — во втором окне), чтобы проверить чат, статусы и подключение.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Выбор версии (сборки) из главного меню -->
+  <div class="details-backdrop hidden" id="versionModal" role="dialog" aria-modal="true" aria-labelledby="versionTitle">
+    <div class="details-card version-card">
+      <button class="icon-btn details-close" id="versionClose" title="Закрыть (Esc)" type="button"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div class="eyebrow">Главное меню</div>
+      <h2 class="version-title" id="versionTitle">Выбор версии</h2>
+      <p class="version-sub" id="versionInstalledDesc">Это список сборок из вашей папки <code>.minecraft/versions</code>. Клик по сборке выбирает её, кнопка с карандашом переименовывает, а правый клик по строке (или корзина) открывает удаление.</p>
+      <div class="version-top-actions">
+        <button class="btn btn-accent btn-sm" id="versionDownloadToggle" type="button"><svg class="ic"><use href="#i-download"/></svg><span id="versionDownloadToggleText">Скачать любую версию</span></button>
+        <button class="btn btn-ghost btn-sm" id="versionRenameHome" type="button"><svg class="ic"><use href="#i-edit"/></svg><span id="versionRenameHomeText">Переименовать выбранную</span></button>
+      </div>
+      <div id="versionInstalled">
+        <div class="version-list" id="versionList"></div>
+      </div>
+      <div class="version-browser hidden" id="versionBrowser">
+        <div class="version-search-row">
+          <div class="search-box version-search">
+            <svg class="ic"><use href="#i-search"/></svg>
+            <input id="versionSearch" type="text" placeholder="Поиск по версии Minecraft…" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="version-filters" id="versionFilters">
+            <button class="version-filter active" type="button" data-version-type="all">Все</button>
+            <button class="version-filter" type="button" data-version-type="release">Релизы</button>
+            <button class="version-filter" type="button" data-version-type="snapshot">Снапшоты</button>
+          </div>
+        </div>
+        <div class="version-progress hidden" id="versionProgress">
+          <div class="version-progress-head"><span class="spinner"></span><span id="versionProgressText">Подготовка…</span><b id="versionProgressPercent">0%</b></div>
+          <div class="version-progress-bar"><div class="version-progress-fill" id="versionProgressFill"></div></div>
+          <div class="version-progress-sub" id="versionProgressSub"></div>
+        </div>
+        <div class="version-error hidden" id="versionInstallError"></div>
+        <div class="loader-picker hidden" id="versionPicker"></div>
+        <div class="version-list version-browser-list" id="versionBrowserList"></div>
+        <div class="version-browser-note" id="versionBrowserNote"></div>
+      </div>
+      <div class="version-foot">
+        <span class="version-hint" id="versionHint"></span>
+        <button class="btn btn-ghost btn-sm" id="versionToSettings" type="button"><svg class="ic"><use href="#i-sliders"/></svg>Настройки сборки</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Контекстное меню сборки (правый клик в списке версий) -->
+  <div id="versionMenu" class="ctx-menu version-menu hidden" role="menu" aria-label="Действия со сборкой"></div>
+
+  <!-- Переименование версии/сборки (кастомная тёмная модалка) -->
+  <div class="details-backdrop hidden" id="renameModal" role="dialog" aria-modal="true" aria-labelledby="renameTitle">
+    <div class="details-card rename-card">
+      <button class="icon-btn details-close" id="renameClose" title="Закрыть (Esc)" type="button"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div class="eyebrow">Название сборки</div>
+      <h2 class="version-title" id="renameTitle">Переименовать версию</h2>
+      <p class="version-sub" id="renameSub">Новое название папки и версии в <code>.minecraft/versions</code>. Моды, конфиги и миры внутри останутся на месте.</p>
+      <label class="rename-label" for="renameInput">Новое название</label>
+      <input class="input rename-input" id="renameInput" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="Например, моя сборка">
+      <div class="rename-error hidden" id="renameError"></div>
+      <div class="confirm-actions rename-actions">
+        <button class="btn btn-ghost" id="renameCancel" type="button">Отмена</button>
+        <button class="btn btn-accent" id="renameSave" type="button"><svg class="ic"><use href="#i-check"/></svg><span id="renameSaveText">Сохранить</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Подтверждение действий (вместо системных бежевых окон) -->
+  <div class="details-backdrop hidden" id="confirmModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmText">
+    <div class="details-card confirm-card" id="confirmCard">
+      <div class="confirm-head">
+        <span class="confirm-icon" id="confirmIcon"><svg class="ic"><use href="#i-trash"/></svg></span>
+        <div class="confirm-body">
+          <h3 class="confirm-title" id="confirmTitle">Подтвердите действие</h3>
+          <div class="confirm-text" id="confirmText"></div>
+        </div>
+      </div>
+      <div class="confirm-note hidden" id="confirmNote"></div>
+      <div class="confirm-actions">
+        <button class="btn btn-ghost" id="confirmCancel" type="button">Отмена</button>
+        <button class="btn btn-danger-soft" id="confirmOk" type="button">Удалить</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Стартовое предложение скачать OpenCode для нейросети (ИИ-помощника) -->
+  <div class="details-backdrop hidden" id="opencodeModal" role="dialog" aria-modal="true" aria-labelledby="opencodeTitle" aria-describedby="opencodeText">
+    <div class="details-card opencode-card">
+      <div class="opencode-head">
+        <span class="opencode-icon"><svg class="ic"><use href="#i-sparkles"/></svg></span>
+        <div class="opencode-head-text">
+          <h3 class="opencode-title" id="opencodeTitle">Скачать OpenCode для нейросети?</h3>
+          <div class="opencode-text" id="opencodeText">В лаунчере есть ИИ-помощник: он правит сборку словами — ставит и выключает моды, чинит краши по логам, меняет конфиги. Чтобы нейросеть заработала, нужен <b>OpenCode</b> — официальный ИИ-движок, который лаунчер скачает с GitHub и установит сам.</div>
+        </div>
+      </div>
+      <div class="opencode-points">
+        <div class="opencode-point"><svg class="ic"><use href="#i-check"/></svg><span>Скачается один раз — около 130 МБ, в папку пользователя. Внутрь лаунчера ничего лишнего не встраивается.</span></div>
+        <div class="opencode-point"><svg class="ic"><use href="#i-check"/></svg><span>Если нейросеть не нужна — нажмите «Не нужно», и больше этот вопрос не появится.</span></div>
+        <div class="opencode-point"><svg class="ic"><use href="#i-check"/></svg><span>Передумаете — кнопка «Скачать OpenCode» всегда останется на странице «ИИ-помощник».</span></div>
+      </div>
+      <div class="opencode-progress hidden" id="opencodeProgress">
+        <div class="opencode-bar"><div class="opencode-fill" id="opencodeFill"></div></div>
+        <div class="opencode-progress-row"><span id="opencodeProgressText">Скачиваю OpenCode…</span><span id="opencodeProgressPercent">0%</span></div>
+      </div>
+      <div class="opencode-error hidden" id="opencodeError"></div>
+      <div class="confirm-actions opencode-actions">
+        <button class="btn btn-ghost" id="opencodeSkip" type="button">Не нужно</button>
+        <button class="btn btn-primary" id="opencodeInstall" type="button"><svg class="ic"><use href="#i-download"/></svg><span id="opencodeInstallText">Скачать OpenCode</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Уведомления о сообщениях (правый нижний угол) -->
+  <div id="socialNotifs" aria-live="polite"></div>
+
+<div id="dropOverlay">
+  <div class="drop-overlay-inner">
+    <div class="drop-overlay-icon"><svg class="ic"><use href="#i-upload"/></svg></div>
+    <b id="dropOverlayTitle">Отпустите, чтобы добавить файлы</b>
+    <span id="dropOverlaySub">Моды (.jar) → в mods, шейдеры и ресурс-паки (.zip) → в свои разделы</span>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

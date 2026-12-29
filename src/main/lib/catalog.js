@@ -1,0 +1,1040 @@
+'use strict';
+
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const { app } = require('electron');
+const bus = require('./bus');
+const settings = require('./settings');
+const mods = require('./mods');
+const packs = require('./packs');
+const { fetchJson, hashFileSync, ensureDir } = require('./util');
+
+const API = 'https://api.modrinth.com/v2';
+const CACHE_TTL = 10 * 60 * 1000;
+const IRIS_PROJECT_ID = 'YL57xq9U';
+
+let state = null;
+let identifyAt = 0;
+let identifyPromise = null;
+
+function getPaths() {
+  return settings.getPaths();
+}
+
+function loadState() {
+  if (state) return state;
+  const raw = require('./util').readJson(getPaths().stateFile, {}) || {};
+  state = {
+    projects: raw.projects || {},
+    hashCache: raw.hashCache || {},
+    hashLookup: raw.hashLookup || {},
+    latestCache: raw.latestCache || {},
+  };
+  return state;
+}
+
+function saveState() {
+  if (!state) return;
+  require('./util').writeJson(getPaths().stateFile, state);
+}
+
+function tmpDir() {
+  const dir = path.join(app.getPath('temp'), 'kotomarh-launcher');
+  ensureDir(dir);
+  return dir;
+}
+
+function normKind(kind) {
+  if (kind === 'shader' || kind === 'shaders') return 'shader';
+  if (kind === 'resourcepack' || kind === 'resourcepacks' || kind === 'rp') return 'resourcepack';
+  return 'mod';
+}
+
+function gameContext() {
+  const info = settings.getInstanceInfo();
+  const mc = info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : '';
+  const loader = info.loader === 'Fabric' ? 'fabric' : info.loader === 'Forge' ? 'forge' : info.loader === 'NeoForge' ? 'neoforge' : '';
+  return { mc, loader };
+}
+
+/** Отмечает установленные моды, сопоставляя SHA-1 файлов с базой Modrinth. */
+async function identifyInstalled(force = false) {
+  const st = loadState();
+  if (!force && Date.now() - identifyAt < 20000) return st.projects;
+  if (identifyPromise) return identifyPromise;
+  identifyPromise = (async () => {
+    let list = [];
+    try {
+      list = mods.listMods();
+    } catch {
+      return st.projects;
+    }
+    const hashes = [];
+    for (const m of list) {
+      const abs = path.join(mods.modsDir(), m.fileName);
+      const cacheKey = m.fileName;
+      let hc = st.hashCache[cacheKey];
+      if (!hc || hc.size !== m.size || hc.mtimeMs !== m.mtimeMs) {
+        let sha1;
+        try { sha1 = hashFileSync(abs, 'sha1'); } catch { continue; }
+        hc = { size: m.size, mtimeMs: m.mtimeMs, sha1 };
+        st.hashCache[cacheKey] = hc;
+      }
+      if (!(hc.sha1 in st.hashLookup)) hashes.push(hc.sha1);
+    }
+    // чистим кэш для исчезнувших файлов
+    const names = new Set(list.map((m) => m.fileName));
+    for (const k of Object.keys(st.hashCache)) if (!names.has(k)) delete st.hashCache[k];
+
+    if (hashes.length) {
+      try {
+        const found = await fetchJson(`${API}/version_files`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hashes, algorithm: 'sha1' }),
+        });
+        const projectIds = [...new Set(Object.values(found || {}).map((v) => v.project_id))];
+        const titles = {};
+        if (projectIds.length) {
+          try {
+            const projects = await fetchJson(`${API}/projects?ids=${encodeURIComponent(JSON.stringify(projectIds))}`);
+            for (const p of projects) titles[p.id] = { slug: p.slug, title: p.title };
+          } catch {}
+        }
+        for (const h of hashes) {
+          const v = (found || {})[h];
+          if (v) {
+            st.hashLookup[h] = {
+              projectId: v.project_id,
+              versionId: v.id,
+              versionNumber: v.version_number,
+              fileName: (v.files || []).map((f) => f.filename).find((f) => list.some((m) => m.fileName === f)) || '',
+              slug: titles[v.project_id]?.slug || '',
+              title: titles[v.project_id]?.title || v.name || '',
+            };
+          } else {
+            st.hashLookup[h] = null;
+          }
+        }
+      } catch (e) {
+        // Нет интернета или Modrinth недоступен — просто не отмечаем новые моды
+      }
+    }
+
+    const projects = {};
+    // Кураторские записи (C2ME с CurseForge) сохраняем, если файл ещё на месте
+    for (const [pid, p] of Object.entries(st.projects)) {
+      if (p.source === 'curseforge' || p.source === 'manual') {
+        const still = list.find((m) => m.realName === p.realName || m.fileName === p.fileName);
+        if (still) projects[pid] = { ...p, fileName: still.fileName };
+      }
+    }
+    for (const m of list) {
+      const hc = st.hashCache[m.fileName];
+      if (!hc) continue;
+      const info = st.hashLookup[hc.sha1];
+      if (info && info.projectId) {
+        projects[info.projectId] = {
+          projectId: info.projectId,
+          slug: info.slug,
+          title: info.title,
+          versionId: info.versionId,
+          versionNumber: info.versionNumber,
+          fileName: m.fileName,
+          source: 'modrinth',
+        };
+      }
+    }
+    st.projects = projects;
+    identifyAt = Date.now();
+    saveState();
+    return st.projects;
+  })();
+  try {
+    return await identifyPromise;
+  } finally {
+    identifyPromise = null;
+  }
+}
+
+// ---------- Поиск ----------
+
+async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort = 'relevance', categories = [] } = {}) {
+  kind = normKind(kind);
+  const { mc, loader } = gameContext();
+  if (kind === 'mod') await identifyInstalled().catch(() => {});
+  else await packs.identify().catch(() => {});
+
+  const typeFacet = kind === 'shader' ? 'project_type:shader' : kind === 'resourcepack' ? 'project_type:resourcepack' : 'project_type:mod';
+  const facetGroups = [[typeFacet]];
+  if (mc) facetGroups.push([`versions:${mc}`]);
+  if (kind === 'mod' && loader) facetGroups.push([`categories:${loader}`]);
+  const cats = Array.isArray(categories) ? categories.map((c) => String(c || '').trim()).filter(Boolean) : [];
+  if (cats.length) facetGroups.push(cats.map((c) => `categories:${c}`));
+
+  let index = 'downloads';
+  if (sort === 'downloads') index = 'downloads';
+  else if (sort === 'newest') index = 'newest';
+  else if (sort === 'updated') index = 'updated';
+  else index = query.trim() ? 'relevance' : 'downloads';
+
+  const params = new URLSearchParams({
+    query: query.trim(),
+    facets: JSON.stringify(facetGroups),
+    index,
+    limit: String(Math.min(30, Math.max(1, limit))),
+    offset: String(Math.max(0, offset)),
+  });
+  const data = await fetchJson(`${API}/search?${params.toString()}`);
+  const installed = kind === 'mod' ? loadState().projects : packs.installedMap(kind);
+  const hits = (data.hits || []).map((h) => {
+    const inst = installed[h.project_id] || null;
+    return {
+      projectId: h.project_id,
+      slug: h.slug,
+      title: h.title,
+      description: h.description,
+      iconUrl: h.icon_url || null,
+      downloads: h.downloads || 0,
+      follows: h.follows || 0,
+      author: h.author || '',
+      categories: h.categories || [],
+      installed: inst ? inst.versionNumber || null : null,
+      kind,
+    };
+  });
+  return { hits, total: data.total_hits || 0, offset: Number(offset), limit: Number(limit), context: { mc, loader, kind } };
+}
+
+async function getProject(idOrSlug) {
+  return fetchJson(`${API}/project/${encodeURIComponent(idOrSlug)}`);
+}
+
+// ---------- Выбор и скачивание версии ----------
+
+async function fetchProjectVersions(idOrSlug) {
+  const all = await fetchJson(`${API}/project/${encodeURIComponent(idOrSlug)}/version`);
+  return Array.isArray(all) ? all : [];
+}
+
+function buildVersionData(v, kind) {
+  const primary = (v.files || []).find((f) => f.primary) || (v.files || [])[0];
+  if (!primary) throw new Error(kind === 'mod' ? 'У версии мода нет файла для скачивания' : 'У версии пака нет файла для скачивания');
+  return {
+    kind,
+    projectId: v.project_id,
+    versionId: v.id,
+    versionNumber: v.version_number,
+    versionType: v.version_type,
+    loaders: v.loaders || [],
+    gameVersions: v.game_versions || [],
+    fileName: primary.filename,
+    url: primary.url,
+    sha1: primary.hashes?.sha1 || '',
+    sha512: primary.hashes?.sha512 || '',
+    size: primary.size || 0,
+    dependencies: v.dependencies || [],
+    datePublished: v.date_published || '',
+  };
+}
+
+/**
+ * Возвращает ВСЕ доступные версии проекта Modrinth (включая старые и для других версий игры),
+ * чтобы игрок мог сам выбрать нужную, а не только последнюю под текущую сборку.
+ */
+async function listVersions(idOrSlug, { kind = 'mod', gameVersion = '', loader = '' } = {}) {
+  kind = normKind(kind);
+  if (!idOrSlug) throw new Error('Не указан проект');
+  const all = await fetchProjectVersions(idOrSlug);
+  const gv = String(gameVersion || '').trim();
+  const ld = String(loader || '').trim().toLowerCase();
+  const items = [];
+  for (const v of all) {
+    const gvs = Array.isArray(v.game_versions) ? v.game_versions : [];
+    const loaders = Array.isArray(v.loaders) ? v.loaders : [];
+    if (gv && !gvs.includes(gv)) continue;
+    if (ld && !loaders.map((x) => String(x).toLowerCase()).includes(ld)) continue;
+    const primary = (v.files || []).find((f) => f.primary) || (v.files || [])[0];
+    if (!primary) continue;
+    items.push({
+      kind,
+      projectId: v.project_id || '',
+      versionId: v.id,
+      versionNumber: v.version_number || '',
+      versionType: v.version_type || 'release',
+      loaders,
+      gameVersions: gvs,
+      datePublished: v.date_published || '',
+      downloads: Number(v.downloads) || 0,
+      fileName: primary.filename || '',
+      fileSize: Number(primary.size) || 0,
+      filesCount: Array.isArray(v.files) ? v.files.length : 0,
+    });
+  }
+  items.sort((a, b) => String(b.datePublished).localeCompare(String(a.datePublished)));
+  return { items, total: items.length, kind, gameVersion: gv, loader: ld };
+}
+
+async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', kind = 'mod' } = {}) {
+  kind = normKind(kind);
+  const st = loadState();
+  if (versionId) {
+    // Пользователь явно выбрал конкретную версию в списке — ставим именно её,
+    // даже если она предназначена для другой версии игры или загрузчика.
+    const cacheKey = `${kind}|v3|${idOrSlug}|id|${versionId}`;
+    const cached = st.latestCache[cacheKey];
+    if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.data;
+    const all = await fetchProjectVersions(idOrSlug);
+    const picked = all.find((x) => x.id === versionId);
+    if (!picked) throw new Error('Выбранная версия не найдена у этого проекта в Modrinth. Обновите список версий и попробуйте снова.');
+    const pickedData = buildVersionData(picked, kind);
+    st.latestCache[cacheKey] = { ts: Date.now(), data: pickedData };
+    saveState();
+    return pickedData;
+  }
+  const { mc, loader } = gameContext();
+  const cacheKey = `${kind}|v2|${idOrSlug}|${mc}|${loader}|${versionNumber || 'latest'}`;
+  const cached = st.latestCache[cacheKey];
+  if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.data;
+
+  const params = new URLSearchParams();
+  if (mc) params.set('game_versions', JSON.stringify([mc]));
+  if (kind === 'mod' && loader) params.set('loaders', JSON.stringify([loader]));
+  const q = params.toString();
+  let versions = await fetchJson(`${API}/project/${encodeURIComponent(idOrSlug)}/version${q ? '?' + q : ''}`);
+  if (!Array.isArray(versions)) versions = [];
+  // Для паков оставляем только версии, где реально указана наша версия игры
+  if (mc) versions = versions.filter((v) => !Array.isArray(v.game_versions) || !v.game_versions.length || v.game_versions.includes(mc));
+  if (versionNumber) {
+    const exact = versions.find((v) => v.version_number === versionNumber);
+    if (exact) versions = [exact];
+    else {
+      const all = await fetchJson(`${API}/project/${encodeURIComponent(idOrSlug)}/version`);
+      const found = (all || []).find((v) => v.version_number === versionNumber);
+      versions = found ? [found] : [];
+    }
+  }
+  if (!versions.length) {
+    const vLabel = mc ? ` для Minecraft ${mc}` : '';
+    if (kind === 'shader') throw new Error(`У шейдер-пака нет версии${vLabel}`);
+    if (kind === 'resourcepack') throw new Error(`У ресурс-пака нет версии${vLabel}`);
+    const lName = loader === 'neoforge' ? 'NeoForge' : loader === 'fabric' ? 'Fabric' : loader === 'forge' ? 'Forge' : '';
+    throw new Error(`У мода нет версии${vLabel}${lName ? ` (${lName})` : ''}`);
+  }
+  let v;
+  if (kind === 'mod') {
+    const releases = versions.filter((x) => x.version_type === 'release');
+    // Стабильные релизы предпочитаем бетам/снапшотам, даже если те помечены как release
+    const stable = releases.filter((x) => !/(alpha|beta|snapshot|pre-?release|rc\d)/i.test(String(x.version_number || '')));
+    v = stable[0] || releases[0] || versions[0];
+  } else {
+    let pool = versions.slice().sort((a, b) => String(b.date_published || '').localeCompare(String(a.date_published || '')));
+    const releases = pool.filter((x) => x.version_type === 'release');
+    if (releases.length) pool = releases;
+    if (kind === 'shader') {
+      const irisPool = pool.filter((x) => (x.loaders || []).includes('iris'));
+      if (irisPool.length) pool = irisPool;
+    }
+    v = pool[0];
+  }
+  const data = buildVersionData(v, kind);
+  st.latestCache[cacheKey] = { ts: Date.now(), data };
+  saveState();
+  return data;
+}
+
+async function downloadVersion(version, { projectId, slug = '', title = '', source = 'modrinth', kind = 'mod', iconUrl = '', description = '', ignoreCompat = false }) {
+  kind = normKind(kind);
+  emitProgress({ kind, stage: 'downloading', text: `Скачивание: ${title || version.fileName}`, progress: 0 });
+  const dest = path.join(tmpDir(), `${Date.now()}-${version.fileName.replace(/[^\w.\-+() ]/g, '_')}`);
+  const { downloadToFile } = require('./util');
+  await downloadToFile(version.url, dest, {
+    sha1: version.sha1 || undefined,
+    sha512: version.sha512 || undefined,
+  });
+  let report;
+  try {
+    if (kind === 'mod') {
+      report = await mods.importFile(dest, { fileName: version.fileName, ignoreCompat: !!ignoreCompat });
+      if (report.status === 'skipped' || report.status === 'error') {
+        throw new Error(report.reason || 'Не удалось установить мод');
+      }
+    } else {
+      report = await packs.importFile(dest, {
+        kind,
+        fileName: version.fileName,
+        projectId,
+        slug,
+        title,
+        versionId: version.versionId,
+        versionNumber: version.versionNumber,
+        iconUrl,
+        description,
+        source,
+      });
+      if (report.status === 'skipped' || report.status === 'error') {
+        throw new Error(report.reason || `Не удалось установить ${packs.KIND_LABEL[kind]}`);
+      }
+    }
+  } finally {
+    fsp.unlink(dest).catch(() => {});
+  }
+  if (kind === 'mod') {
+    const st = loadState();
+    if (projectId) {
+      st.projects[projectId] = {
+        projectId,
+        slug,
+        title,
+        versionId: version.versionId,
+        versionNumber: version.versionNumber,
+        fileName: report.file || version.fileName,
+        source,
+        installedAt: Date.now(),
+      };
+      saveState();
+    }
+  }
+  return report;
+}
+
+function emitProgress(payload) {
+  bus.emit('catalog:progress', payload);
+}
+
+// ---------- Установка проекта с зависимостями ----------
+
+async function installProject(projectId, slug, title, opts = {}) {
+  const kind = normKind(opts.kind || 'mod');
+  const _depth = opts._depth || 0;
+  const visited = opts._visited || new Set();
+  const out = opts._out || { installed: [], unchanged: [], warnings: [], kind };
+  if (!projectId || visited.has(projectId)) return out;
+  visited.add(projectId);
+  if (visited.size > 12) return out;
+
+  if (kind === 'mod') await identifyInstalled().catch(() => {});
+  else await packs.identify().catch(() => {});
+  emitProgress({ kind, stage: 'resolving', text: `Поиск версии: ${title || slug || projectId}`, progress: 0 });
+  // Выбранную пользователем версию применяем только к самому проекту; зависимости берут актуальные совместимые.
+  const version = await resolveVersion(projectId || slug, {
+    kind,
+    versionId: _depth === 0 ? String(opts.versionId || '') : '',
+    versionNumber: _depth === 0 ? String(opts.versionNumber || '') : '',
+  });
+  // Пользователь сам выбрал версию (например, старую или для другого загрузчика) —
+  // ставим её как есть, но с предупреждением о совместимости. Зависимости ставятся обычно.
+  const explicitPick = _depth === 0 && !!(String(opts.versionId || '') || String(opts.versionNumber || ''));
+  const have = kind === 'mod' ? loadState().projects[projectId] : packs.getInstalledByProject(kind, projectId);
+  const dir = kind === 'mod' ? mods.modsDir() : packs.packsDir(kind);
+  const haveFile = have && have.fileName && fs.existsSync(path.join(dir, have.fileName));
+  const sameFileOnDisk = fs.existsSync(path.join(dir, version.fileName));
+  if (have && (have.versionId === version.versionId || sameFileOnDisk) && haveFile) {
+    out.unchanged.push({ projectId, title, versionNumber: have.versionNumber, fileName: have.fileName || version.fileName });
+  } else {
+    if (kind === 'shader' && Array.isArray(version.loaders) && version.loaders.length && !version.loaders.includes('iris')) {
+      out.warnings.push(`«${title || slug || projectId}» помечен только для OptiFine — в Iris может работать не полностью`);
+    }
+    let projMeta = {};
+    if (kind !== 'mod') {
+      try {
+        const p = await getProject(projectId);
+        projMeta = { iconUrl: p.icon_url || '', description: p.description || '' };
+      } catch {}
+    }
+    const report = await downloadVersion(version, {
+      projectId,
+      slug,
+      title,
+      kind,
+      iconUrl: projMeta.iconUrl,
+      description: projMeta.description,
+      ignoreCompat: explicitPick,
+    });
+    if (report.compatWarning) {
+      out.warnings.push(`«${title || slug || projectId}» ${version.versionNumber}: ${report.compatWarning}. Установлено по вашему выбору — в этой сборке может не работать.`);
+    }
+    out.installed.push({
+      projectId,
+      slug,
+      title,
+      kind,
+      versionNumber: version.versionNumber,
+      fileName: report.file || version.fileName,
+      status: report.status,
+    });
+    emitProgress({ kind, stage: 'installed', text: `Установлен: ${title} ${version.versionNumber}`, progress: 0 });
+  }
+
+  // Обязательные зависимости (для шейдеров их не бывает; у ресурс-паков — свои ресурс-паки)
+  if (_depth < 2 && kind !== 'shader') {
+    for (const dep of version.dependencies || []) {
+      if (dep.dependency_type !== 'required') continue;
+      if (!dep.project_id) continue;
+      if (visited.has(dep.project_id)) continue;
+      const already = kind === 'mod' ? loadState().projects[dep.project_id] : packs.getInstalledByProject(kind, dep.project_id);
+      const alreadyFile = already && already.fileName && fs.existsSync(path.join(dir, already.fileName));
+      if (already && alreadyFile) { visited.add(dep.project_id); continue; }
+      try {
+        const proj = await getProject(dep.project_id);
+        const depKind = kind === 'mod' ? 'mod' : proj.project_type === 'mod' ? 'mod' : proj.project_type === 'shader' ? 'shader' : proj.project_type === 'resourcepack' ? 'resourcepack' : kind;
+        await installProject(dep.project_id, proj.slug, proj.title, { kind: depKind, _depth: _depth + 1, _visited: visited, _out: out });
+      } catch (e) {
+        out.warnings.push(`Зависимость ${dep.project_id} не установлена: ${e.message}`);
+      }
+    }
+  }
+  if (_depth === 0) {
+    bus.emit('mods:changed');
+    identifyAt = 0;
+    emitProgress({ kind, stage: 'done', text: 'Готово', progress: 1 });
+  }
+  return out;
+}
+
+// ---------- Iris ----------
+
+/** Проверяет, установлен ли Iris, и при необходимости ставит его (нужен для шейдеров). */
+async function ensureIris() {
+  const isIris = (x) => x && (x.modId === 'iris' || /^iris([-_.]|$)/i.test(x.realName || ''));
+  const findInstalled = () => {
+    try {
+      const list = mods.listMods().filter(isIris);
+      return list.find((x) => x.enabled) || list[0] || null;
+    } catch {
+      return null;
+    }
+  };
+  let have = findInstalled();
+  if (have && have.fileName && fs.existsSync(path.join(mods.modsDir(), have.fileName))) {
+    let enabledNow = false;
+    if (have.enabled === false) {
+      // Iris уже лежит в mods, но выключен — включаем
+      try {
+        const r = await mods.toggleMod(have.fileName);
+        enabledNow = !!r.enabled;
+        have = findInstalled() || have;
+      } catch {}
+    }
+    return { installed: false, already: true, enabledNow, version: have.version || '', fileName: have.realName || have.fileName };
+  }
+  const res = await installProject(IRIS_PROJECT_ID, 'iris', 'Iris Shaders', { kind: 'mod' });
+  have = findInstalled();
+  const item = res.installed.find((x) => x.projectId === IRIS_PROJECT_ID);
+  return {
+    installed: !!item,
+    already: false,
+    version: (have && have.version) || item?.versionNumber || '',
+    fileName: (have && (have.realName || have.fileName)) || item?.fileName || '',
+    warnings: res.warnings,
+  };
+}
+
+// ---------- Подробная информация о проекте (панель по клику на иконку) ----------
+
+const detailsCache = new Map(); // key -> { ts, data }
+const DETAILS_TTL = 10 * 60 * 1000;
+const translate = require('./translate');
+
+function kindFromType(t) {
+  if (t === 'shader') return 'shader';
+  if (t === 'resourcepack') return 'resourcepack';
+  if (t === 'mod') return 'mod';
+  return '';
+}
+
+function safeGallery(p) {
+  const g = Array.isArray(p.gallery) ? p.gallery : [];
+  return g
+    .filter((x) => x && typeof x.url === 'string' && /^https?:\/\//i.test(x.url))
+    .slice()
+    .sort((a, b) => (Number(b.featured) - Number(a.featured)) || (Number(a.ordering || 0) - Number(b.ordering || 0)))
+    .slice(0, 12)
+    .map((x) => ({
+      url: x.url,
+      title: String(x.title || '').slice(0, 160),
+      description: String(x.description || '').slice(0, 400),
+      featured: !!x.featured,
+    }));
+}
+
+/** Ищет установленную версию проекта среди модов и паков. */
+function installedInfo(projectId) {
+  try {
+    const mp = loadState().projects[projectId];
+    if (mp) {
+      const dir = mods.modsDir();
+      const exists = mp.fileName && fs.existsSync(path.join(dir, mp.fileName));
+      return { kind: 'mod', version: mp.versionNumber || '', fileName: mp.fileName || '', enabled: exists && !/\.disabled$/i.test(mp.fileName || '') };
+    }
+  } catch {}
+  for (const k of ['shader', 'resourcepack']) {
+    try {
+      const p = packs.getInstalledByProject(k, projectId);
+      if (p) {
+        const dir = packs.packsDir(k);
+        const exists = p.fileName && fs.existsSync(path.join(dir, p.fileName));
+        return { kind: k, version: p.versionNumber || '', fileName: p.fileName || '', enabled: exists && !/\.disabled$/i.test(p.fileName || '') };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function licenseText(lic) {
+  if (!lic) return '';
+  if (typeof lic === 'string') return lic;
+  return lic.name || lic.id || '';
+}
+
+/** Подробности проекта Modrinth с переводом описания и галереей. */
+async function projectDetails(idOrSlug, kindHint = '') {
+  const key = String(idOrSlug || '');
+  if (!key) throw new Error('Не указан проект');
+  const cached = detailsCache.get(key);
+  if (cached && Date.now() - cached.ts < DETAILS_TTL) return cached.data;
+
+  const p = await getProject(key);
+  const rawDesc = String(p.description || '').trim();
+  const rawBody = String(p.body || '');
+  const kind = kindFromType(p.project_type) || normKind(kindHint);
+
+  const [descRes, bodyRes] = await Promise.all([
+    rawDesc ? translate.translateMany([rawDesc]) : Promise.resolve([]),
+    rawBody.trim() ? translate.translateBlocks(rawBody).catch(() => null) : Promise.resolve(null),
+  ]);
+  const descRu = descRes[0] && descRes[0].translated ? descRes[0].ru : rawDesc;
+  const descTranslated = !!(descRes[0] && descRes[0].translated);
+
+  let blocks = [];
+  let originals = [];
+  let bodyTranslated = false;
+  if (bodyRes && bodyRes.blocks && bodyRes.blocks.length) {
+    blocks = bodyRes.blocks;
+    originals = bodyRes.originals || [];
+    bodyTranslated = !!bodyRes.translated;
+  } else if (rawDesc) {
+    blocks = [{ type: 'p', text: descRu || rawDesc }];
+    originals = [{ type: 'p', text: rawDesc }];
+  }
+
+  const data = {
+    source: 'modrinth',
+    kind,
+    projectId: p.id,
+    slug: p.slug || '',
+    title: p.title || p.slug || '',
+    description: rawDesc,
+    descriptionRu: descRu,
+    translated: descTranslated || bodyTranslated,
+    bodyTranslated,
+    blocks,
+    originals,
+    gallery: safeGallery(p),
+    iconUrl: p.icon_url || null,
+    author: (p.organization && p.organization.name) || '',
+    teamId: p.team || '',
+    downloads: p.downloads || 0,
+    follows: p.followers || 0,
+    categories: Array.isArray(p.categories) ? p.categories : [],
+    additionalCategories: Array.isArray(p.additional_categories) ? p.additional_categories : [],
+    license: licenseText(p.license),
+    loaders: Array.isArray(p.loaders) ? p.loaders : [],
+    gameVersions: Array.isArray(p.game_versions) ? p.game_versions.slice().reverse().slice(0, 8) : [],
+    published: p.published || '',
+    updated: p.updated || '',
+    sourceUrl: p.source_url || '',
+    issuesUrl: p.issues_url || '',
+    wikiUrl: p.wiki_url || '',
+    discordUrl: p.discord_url || '',
+    clientSide: p.client_side || '',
+    serverSide: p.server_side || '',
+    installed: installedInfo(p.id),
+    projectType: p.project_type || '',
+  };
+  detailsCache.set(key, { ts: Date.now(), data });
+  if (detailsCache.size > 80) {
+    for (const k of detailsCache.keys()) { detailsCache.delete(k); if (detailsCache.size <= 60) break; }
+  }
+  return data;
+}
+
+function localModDetails(m, extra = {}) {
+  return {
+    source: 'local',
+    kind: 'mod',
+    projectId: '',
+    slug: '',
+    title: m.name || m.realName || m.fileName,
+    description: m.description || '',
+    descriptionRu: '',
+    translated: false,
+    bodyTranslated: false,
+    blocks: [],
+    originals: [],
+    gallery: [],
+    iconUrl: m.logo || m.iconUrl || null,
+    author: m.authors || '',
+    downloads: 0,
+    follows: 0,
+    categories: [],
+    additionalCategories: [],
+    license: '',
+    loaders: m.loader && m.loader !== 'unknown' ? [m.loader] : [],
+    gameVersions: [],
+    published: '',
+    updated: '',
+    sourceUrl: '',
+    issuesUrl: '',
+    wikiUrl: '',
+    discordUrl: '',
+    installed: { kind: 'mod', version: m.version || '', fileName: m.fileName || '', enabled: !!m.enabled },
+    fileName: m.fileName || '',
+    size: m.size || 0,
+    compat: m.compat || { ok: true, reason: '' },
+    ...extra,
+  };
+}
+
+function localPackDetails(kind, m) {
+  return {
+    source: 'local',
+    kind,
+    projectId: m.projectId || '',
+    slug: m.slug || '',
+    title: m.name || m.realName || m.fileName,
+    description: m.description || '',
+    descriptionRu: '',
+    translated: false,
+    bodyTranslated: false,
+    blocks: [],
+    originals: [],
+    gallery: [],
+    iconUrl: m.logo || m.iconUrl || null,
+    author: '',
+    downloads: 0,
+    follows: 0,
+    categories: [],
+    additionalCategories: [],
+    license: '',
+    loaders: [],
+    gameVersions: [],
+    published: '',
+    updated: '',
+    sourceUrl: '',
+    issuesUrl: '',
+    wikiUrl: '',
+    discordUrl: '',
+    installed: { kind, version: m.version || '', fileName: m.fileName || '', enabled: m.enabled !== false, inGame: !!m.inGame, active: !!m.active },
+    fileName: m.fileName || '',
+    size: m.size || 0,
+    profiles: Array.isArray(m.profiles) ? m.profiles : [],
+    packFormat: m.packFormat != null ? m.packFormat : null,
+    valid: m.valid !== false,
+    reason: m.reason || '',
+    compat: m.compat,
+  };
+}
+
+/** Подробности установленного мода/шейдера/ресурс-пака по имени файла (или проект Modrinth). */
+async function itemDetails(args = {}) {
+  const kind = args.kind === 'shader' || args.kind === 'resourcepack' ? args.kind : 'mod';
+  const fileName = String(args.fileName || '');
+  let projectId = String(args.projectId || '');
+  let slug = String(args.slug || args.idOrSlug || '');
+
+  if (kind === 'mod') {
+    let m = null;
+    if (fileName) {
+      try { m = mods.listMods().find((x) => x.fileName === fileName) || null; } catch {}
+    }
+    if (!projectId && fileName) {
+      const st = loadState();
+      let entry = Object.values(st.projects).find((p) => p && p.fileName === fileName && p.projectId);
+      if (!entry) {
+        await identifyInstalled(true).catch(() => {});
+        entry = Object.values(loadState().projects).find((p) => p && p.fileName === fileName && p.projectId);
+      }
+      if (entry) projectId = entry.projectId;
+    }
+    if (projectId || slug) {
+      try {
+        const d = await projectDetails(projectId || slug, 'mod');
+        if (m) {
+          d.local = localModDetails(m);
+          if (!d.installed) d.installed = { kind: 'mod', version: m.version || '', fileName: m.fileName, enabled: !!m.enabled };
+        }
+        return d;
+      } catch (e) {
+        if (!m) throw e;
+        if (!m.description) throw new Error(`Не удалось загрузить описание с Modrinth: ${e.message}`);
+      }
+    }
+    if (!m) throw new Error('Мод не найден в папке mods');
+    const d = localModDetails(m);
+    if (d.description) {
+      const res = await translate.translateMany([d.description]).catch(() => []);
+      if (res[0] && res[0].translated) { d.descriptionRu = res[0].ru; d.translated = true; }
+      d.blocks = [{ type: 'p', text: d.descriptionRu || d.description }];
+      d.originals = [{ type: 'p', text: d.description }];
+    }
+    return d;
+  }
+
+  // Шейдер или ресурс-пак
+  let item = null;
+  if (fileName) {
+    try {
+      const data = packs.listPacks(kind);
+      item = (data.items || []).find((x) => x.fileName === fileName) || null;
+    } catch {}
+  }
+  if (!projectId && item && item.projectId) projectId = item.projectId;
+  if (!slug && item && item.slug) slug = item.slug;
+  if (projectId || slug) {
+    try {
+      const d = await projectDetails(projectId || slug, kind);
+      if (item) d.local = localPackDetails(kind, item);
+      return d;
+    } catch (e) {
+      if (!item) throw e;
+      if (!item.description) throw new Error(`Не удалось загрузить описание с Modrinth: ${e.message}`);
+    }
+  }
+  if (!item) throw new Error(kind === 'shader' ? 'Шейдер-пак не найден' : 'Ресурс-пак не найден');
+  const d = localPackDetails(kind, item);
+  if (d.description) {
+    const res = await translate.translateMany([d.description]).catch(() => []);
+    if (res[0] && res[0].translated) { d.descriptionRu = res[0].ru; d.translated = true; }
+    d.blocks = [{ type: 'p', text: d.descriptionRu || d.description }];
+    d.originals = [{ type: 'p', text: d.description }];
+  }
+  return d;
+}
+
+// ---------- Импорт по ссылке ----------
+
+/**
+ * Импорт мода по ссылке: страница Modrinth (мод или конкретная версия) либо прямая ссылка на .jar.
+ */
+async function importFromUrl(rawUrl) {
+  const kind = 'mod';
+  let input = String(rawUrl || '').trim();
+  if (!input) throw new Error('Вставьте ссылку на мод');
+  if (!/^https?:\/\//i.test(input)) input = 'https://' + input;
+  let u;
+  try {
+    u = new URL(input);
+  } catch {
+    throw new Error('Некорректная ссылка');
+  }
+  const host = u.hostname.toLowerCase();
+
+  if (/(^|\.)modrinth\.com$/.test(host)) {
+    const m = u.pathname.match(/^\/mod\/([^/]+)(?:\/version\/([^/]+))?/);
+    if (!m) throw new Error('Не похоже на ссылку на мод Modrinth (нужен вид modrinth.com/mod/название)');
+    const slug = m[1];
+    const versionNumber = m[2] ? decodeURIComponent(m[2]) : '';
+    emitProgress({ kind, stage: 'resolving', text: 'Поиск мода на Modrinth…', progress: 0 });
+    const proj = await getProject(slug);
+    const pid = proj.id;
+    if (versionNumber) {
+      const version = await resolveVersion(pid, { versionNumber });
+      const report = await downloadVersion(version, { projectId: pid, slug: proj.slug, title: proj.title });
+      bus.emit('mods:changed');
+      identifyAt = 0;
+      emitProgress({ kind, stage: 'done', text: 'Готово', progress: 1 });
+      return {
+        status: report.status,
+        source: input,
+        name: `${proj.title} ${version.versionNumber}`,
+        file: report.file || version.fileName,
+        reason: report.reason || '',
+        extra: [],
+        warnings: [],
+      };
+    }
+    const res = await installProject(pid, proj.slug, proj.title);
+    bus.emit('mods:changed');
+    identifyAt = 0;
+    const first = res.installed.find((x) => x.projectId === pid);
+    return {
+      status: first ? first.status : 'unchanged',
+      source: input,
+      name: proj.title,
+      file: first?.fileName || loadState().projects[pid]?.fileName || '',
+      reason: res.installed.length ? '' : 'Уже установлен',
+      extra: res.installed.filter((x) => x.projectId !== pid),
+      warnings: res.warnings,
+    };
+  }
+
+  if (/curseforge\.com$/.test(host)) {
+    throw new Error('Ссылки CurseForge пока не поддерживаются. Используйте Modrinth или прямую ссылку на .jar');
+  }
+
+  // Прямая ссылка на файл
+  let fileName = decodeURIComponent(path.posix.basename(u.pathname)) || 'downloaded-mod.jar';
+  if (!/\.jar$/i.test(fileName)) fileName += '.jar';
+  fileName = fileName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  emitProgress({ kind, stage: 'downloading', text: `Скачивание: ${fileName}`, progress: 0 });
+  const { downloadToFile } = require('./util');
+  const dest = path.join(tmpDir(), `${Date.now()}-${fileName}`);
+  await downloadToFile(u.toString(), dest);
+  let report;
+  try {
+    report = await mods.importFile(dest, { fileName });
+  } finally {
+    fsp.unlink(dest).catch(() => {});
+  }
+  if (report.status === 'added' || report.status === 'replaced') {
+    bus.emit('mods:changed');
+    identifyAt = 0;
+  }
+  emitProgress({ kind, stage: 'done', text: 'Готово', progress: 1 });
+  return report;
+}
+
+function kindFromProjectType(t) {
+  if (t === 'shader') return 'shader';
+  if (t === 'resourcepack') return 'resourcepack';
+  if (t === 'mod') return 'mod';
+  return '';
+}
+
+/**
+ * Импорт шейдер-пака или ресурс-пака по ссылке: страница Modrinth (/shader/…, /resourcepack/…, /project/…)
+ * либо прямая ссылка на .zip. Если тип в ссылке не совпал с разделом — пак попадёт в свой раздел (note).
+ */
+async function importPackFromUrl(kindHint, rawUrl) {
+  const requested = kindHint && kindHint !== 'auto' ? packs.normKind(kindHint) : '';
+  let input = String(rawUrl || '').trim();
+  if (!input) throw new Error('Вставьте ссылку на шейдер-пак или ресурс-пак');
+  if (!/^https?:\/\//i.test(input)) input = 'https://' + input;
+  let u;
+  try {
+    u = new URL(input);
+  } catch {
+    throw new Error('Некорректная ссылка');
+  }
+  const host = u.hostname.toLowerCase();
+
+  if (/(^|\.)modrinth\.com$/.test(host)) {
+    const m = u.pathname.match(/^\/(shader|resourcepack|project)\/([^/]+)(?:\/version\/([^/]+))?/);
+    if (!m) {
+      if (/^\/mod\//.test(u.pathname)) throw new Error('Это ссылка на мод — вставьте её на странице «Моды»');
+      throw new Error('Не похоже на ссылку на шейдер или ресурс-пак Modrinth');
+    }
+    const slug = m[2];
+    const versionNumber = m[3] ? decodeURIComponent(m[3]) : '';
+    emitProgress({ kind: requested || 'auto', stage: 'resolving', text: 'Поиск на Modrinth…', progress: 0 });
+    const proj = await getProject(slug);
+    const realKind = kindFromProjectType(proj.project_type || m[1]);
+    if (realKind !== 'shader' && realKind !== 'resourcepack') {
+      throw new Error(`«${proj.title}» — это ${realKind === 'mod' ? 'мод, вставьте ссылку на странице «Моды»' : 'не шейдер и не ресурс-пак'}`);
+    }
+    const note =
+      requested && requested !== realKind
+        ? `Это ${realKind === 'shader' ? 'шейдер-пак' : 'ресурс-пак'} — добавлен в раздел «${realKind === 'shader' ? 'Шейдеры' : 'Ресурс-паки'}»`
+        : '';
+    if (versionNumber) {
+      const version = await resolveVersion(proj.id, { versionNumber, kind: realKind });
+      const report = await downloadVersion(version, {
+        projectId: proj.id,
+        slug: proj.slug,
+        title: proj.title,
+        kind: realKind,
+        iconUrl: proj.icon_url || '',
+        description: proj.description || '',
+      });
+      return {
+        status: report.status,
+        source: input,
+        name: `${proj.title} ${version.versionNumber}`,
+        file: report.file || version.fileName,
+        kind: realKind,
+        reason: report.reason || '',
+        extra: [],
+        warnings: [],
+        note,
+      };
+    }
+    const res = await installProject(proj.id, proj.slug, proj.title, { kind: realKind });
+    const first = res.installed.find((x) => x.projectId === proj.id);
+    return {
+      status: first ? first.status : 'unchanged',
+      source: input,
+      name: proj.title,
+      file: first?.fileName || packs.getInstalledByProject(realKind, proj.id)?.fileName || '',
+      kind: realKind,
+      reason: res.installed.length ? '' : `Уже установлен`,
+      extra: res.installed.filter((x) => x.projectId !== proj.id),
+      warnings: res.warnings,
+      note,
+    };
+  }
+
+  if (/curseforge\.com$/.test(host)) {
+    throw new Error('Ссылки CurseForge пока не поддерживаются. Используйте Modrinth или прямую ссылку на .zip');
+  }
+
+  // Прямая ссылка на файл
+  const kind = requested || 'auto';
+  let fileName = decodeURIComponent(path.posix.basename(u.pathname)) || 'pack.zip';
+  if (!/\.zip$/i.test(fileName)) {
+    if (/\.jar$/i.test(fileName)) throw new Error('Это .jar (мод) — вставьте ссылку на странице «Моды»');
+    fileName += '.zip';
+  }
+  fileName = fileName.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  emitProgress({ kind, stage: 'downloading', text: `Скачивание: ${fileName}`, progress: 0 });
+  const { downloadToFile } = require('./util');
+  const dest = path.join(tmpDir(), `${Date.now()}-${fileName.replace(/[^\w.\-+() %]/g, '_')}`);
+  await downloadToFile(u.toString(), dest);
+  try {
+    let report;
+    if (kind === 'auto') {
+      const reports = await packs.importPaths([dest], 'auto');
+      report = reports[0] || { status: 'error', source: fileName, reason: 'Не удалось определить тип пака' };
+    } else {
+      report = await packs.importFile(dest, { kind, fileName });
+      if (report.status === 'skipped') {
+        const other = kind === 'shader' ? 'resourcepack' : 'shader';
+        if (packs.detectZipKind(dest) === other) {
+          const r2 = await packs.importFile(dest, { kind: other, fileName });
+          if (r2.status === 'added' || r2.status === 'replaced' || r2.status === 'unchanged') {
+            r2.note = `Это ${other === 'shader' ? 'шейдер-пак' : 'ресурс-пак'} — добавлен в раздел «${other === 'shader' ? 'Шейдеры' : 'Ресурс-паки'}»`;
+            report = r2;
+          }
+        }
+      }
+      if (report.status === 'added' || report.status === 'replaced') report.source = input;
+    }
+    emitProgress({ kind: report.kind || kind, stage: 'done', text: 'Готово', progress: 1 });
+    return report;
+  } finally {
+    fsp.unlink(dest).catch(() => {});
+  }
+}
+
+module.exports = {
+  API,
+  IRIS_PROJECT_ID,
+  loadState,
+  saveState,
+  tmpDir,
+  gameContext,
+  identifyInstalled,
+  search,
+  getProject,
+  listVersions,
+  resolveVersion,
+  downloadVersion,
+  installProject,
+  ensureIris,
+  importFromUrl,
+  importPackFromUrl,
+  emitProgress,
+  projectDetails,
+  itemDetails,
+};

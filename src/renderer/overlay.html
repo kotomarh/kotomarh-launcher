@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kotomarh Analytics</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <div class="hud" id="hud">
+    <div class="hud-head">
+      <div class="hud-state">
+        <span class="hud-dot" id="hudDot"></span>
+        <span id="hudState">Мониторинг</span>
+        <span class="hud-time" id="hudTime">0:00</span>
+      </div>
+      <div class="hud-actions">
+        <button class="hud-btn ov-interactive rec" id="hudRec" title="Начать запись">
+          <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="hud-btn ov-interactive" id="hudClose" title="Закрыть оверлей">
+          <svg viewBox="0 0 24 24" class="ic"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="hud-metric" id="hudCpuMetric">
+      <div class="hud-row">
+        <span class="hud-label cpu">CPU</span>
+        <span class="hud-val" id="hudCpu">—</span>
+        <svg class="hud-spark" id="hudCpuSpark" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true"><path id="hudCpuSparkPath" d=""/></svg>
+        <span class="hud-extra" id="hudCpuExtra"></span>
+      </div>
+      <div class="hud-bar"><div class="hud-bar-fill cpu" id="hudCpuBar"></div></div>
+    </div>
+
+    <div class="hud-metric" id="hudGpuMetric">
+      <div class="hud-row">
+        <span class="hud-label gpu">GPU</span>
+        <span class="hud-val" id="hudGpu">—</span>
+        <svg class="hud-spark" id="hudGpuSpark" viewBox="0 0 96 26" preserveAspectRatio="none" aria-hidden="true"><path id="hudGpuSparkPath" d=""/></svg>
+        <span class="hud-extra" id="hudGpuExtra"></span>
+      </div>
+      <div class="hud-bar"><div class="hud-bar-fill gpu" id="hudGpuBar"></div></div>
+    </div>
+
+    <div class="hud-foot">
+      <span id="hudMem">ОЗУ —</span>
+      <span id="hudVram">VRAM —</span>
+      <span class="hud-grow"></span>
+      <span class="hud-game" id="hudGame">Игра не запущена</span>
+    </div>
+  </div>
+  <script src="overlay.js"></script>
+</body>
+</html>
