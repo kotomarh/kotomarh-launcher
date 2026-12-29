@@ -784,108 +784,91 @@
             </div>
           </div>
 
-          <div class="card pad">
-            <div class="card-head"><h3>Игрок</h3></div>
-            <label class="field">
-              <span class="field-label">Никнейм</span>
-              <input class="input" id="setNickname" type="text" maxlength="32" spellcheck="false">
-              <span class="field-hint" id="setNicknameHint">Ник активного аккаунта — меняется и здесь, и в списке аккаунтов (ПКМ по карточке игрока слева внизу). Для одиночной игры и серверов без лицензии, UUID подбирается автоматически.</span>
-            </label>
-          </div>
-
-          <div class="card pad">
-            <div class="card-head"><h3>Оперативная память</h3><span class="badge" id="setRamLabel">…</span></div>
-            <input type="range" id="setRam" class="range" min="2048" max="16384" step="512">
-            <div class="range-scale"><span>2 ГБ</span><span id="setRamTotal">определяем…</span><span id="setRamMax">…</span></div>
-            <p class="field-hint">Выделяйте столько памяти, сколько нужно сборке: Java резервирует выделенный объём целиком, поэтому слишком много давать не стоит.</p>
-          </div>
-
-          <div class="card pad">
-            <div class="card-head"><h3>Java</h3><span class="badge" id="setJavaBadge">авто</span></div>
-            <div class="path-box" id="setJavaPath">определяется…</div>
-            <div class="row-gap">
-              <button class="btn btn-ghost btn-sm" id="btnPickJava"><svg class="ic"><use href="#i-folder"/></svg>Выбрать java.exe</button>
-              <button class="btn btn-ghost btn-sm" id="btnResetJava"><svg class="ic"><use href="#i-back"/></svg>Автоподбор</button>
-            </div>
-          </div>
-
-          <div class="card pad" id="updCard">
-            <div class="card-head"><h3>Обновления</h3><span class="badge cyan" id="updBadge">Сборка №…</span></div>
-            <div class="upd-status" id="updStatus">Проверяю обновления…</div>
-            <div class="upd-progress hidden" id="updProgress"><div class="upd-progress-bar" id="updProgressBar"></div></div>
-            <div class="upd-notes hidden" id="updNotesBox"></div>
-            <div class="row-gap">
-              <button class="btn btn-primary btn-sm hidden" id="btnUpdInstall" type="button"><svg class="ic"><use href="#i-download"/></svg><span id="btnUpdInstallText">Обновить и перезапустить</span></button>
-              <button class="btn btn-ghost btn-sm" id="btnUpdCheck" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Проверить обновления</button>
-              <button class="btn btn-ghost btn-sm hidden" id="btnUpdPostpone" type="button">Позже</button>
-              <button class="btn btn-ghost btn-sm" id="btnUpdReleases" type="button"><svg class="ic"><use href="#i-external"/></svg>Релизы на GitHub</button>
-            </div>
-            <div class="upd-row">
-              <div><b>Автообновления</b><div class="field-hint">При запуске лаунчер сам проверяет новые сборки, скачивает их в фоне и предлагает обновиться.</div></div>
-              <label class="switch" title="Автообновления"><input type="checkbox" id="updAuto" checked><span></span></label>
-            </div>
-            <div class="upd-author">
-              <div class="upd-author-head">
-                <div class="upd-author-title"><svg class="ic"><use href="#i-upload"/></svg><b>Публикация обновлений</b></div>
-                <span class="badge" id="updTokenBadge">токен не задан</span>
+          <div class="settings-cols">
+            <div class="settings-col">
+              <div class="card pad">
+                <div class="card-head"><h3>Игрок</h3></div>
+                <label class="field">
+                  <span class="field-label">Никнейм</span>
+                  <input class="input" id="setNickname" type="text" maxlength="32" spellcheck="false">
+                  <span class="field-hint" id="setNicknameHint">Ник активного аккаунта — меняется и здесь, и в списке аккаунтов (ПКМ по карточке игрока слева внизу). Для одиночной игры и серверов без лицензии, UUID подбирается автоматически.</span>
+                </label>
               </div>
-              <div class="field-hint">Для автора: сборка с этим EXE и номером появится в GitHub Releases, а остальные лаунчеры увидят её и обновятся сами. Номер сборки растёт с каждым релизом.</div>
-              <div class="upd-token-row">
-                <input class="input" id="updTokenInput" type="password" autocomplete="off" placeholder="GitHub token (ghp_… или github_pat_…)">
-                <button class="btn btn-ghost btn-sm" id="btnUpdToken" type="button">Сохранить токен</button>
-                <button class="btn btn-ghost btn-sm hidden" id="btnUpdForgetToken" type="button">Забыть</button>
-              </div>
-              <div class="field-hint" id="updTokenStatus"></div>
-              <label class="field-label" for="updNotes">Что нового в сборке <span id="updPublishBuild"></span></label>
-              <textarea class="input upd-notes-input" id="updNotes" rows="3" maxlength="4000" placeholder="Например: исправлено подключение к мирам 1.12.2, скины теперь работают без сторонних модов…"></textarea>
-              <div class="upd-exe-row">
-                <div class="upd-exe-path" id="updExePath">EXE определяется…</div>
-                <button class="btn btn-ghost btn-sm" id="btnUpdPickExe" type="button"><svg class="ic"><use href="#i-folder"/></svg>Выбрать EXE</button>
-              </div>
-              <div class="row-gap">
-                <button class="btn btn-primary btn-sm" id="btnUpdPublish" type="button"><svg class="ic"><use href="#i-upload"/></svg><span id="btnUpdPublishText">Опубликовать сборку</span></button>
-              </div>
-              <div class="field-hint" id="updPublishInfo"></div>
-            </div>
-          </div>
 
-          <div class="card pad">
-            <div class="card-head"><h3>Сборка Minecraft</h3></div>
-            <label class="field">
-              <span class="field-label">Папка .minecraft</span>
-              <div class="path-row"><div class="path-box" id="setMcDir">—</div><button class="btn btn-ghost btn-sm" id="btnPickMcDir">Изменить</button></div>
-            </label>
-            <label class="field">
-              <span class="field-label">Версия (профиль)</span>
-              <select id="setVersion" class="select wide"></select>
-            </label>
-            <div class="row-gap">
-              <button class="btn btn-ghost btn-sm" data-open="instance"><svg class="ic"><use href="#i-external"/></svg>Открыть папку сборки</button>
-              <button class="btn btn-ghost btn-sm" id="btnIntegrity"><svg class="ic"><use href="#i-shield"/></svg>Проверить целостность</button>
-            </div>
-            <div class="integrity-result hidden" id="integrityResult"></div>
-          </div>
+              <div class="card pad">
+                <div class="card-head"><h3>Оперативная память</h3><span class="badge" id="setRamLabel">…</span></div>
+                <input type="range" id="setRam" class="range" min="2048" max="16384" step="512">
+                <div class="range-scale"><span>2 ГБ</span><span id="setRamTotal">определяем…</span><span id="setRamMax">…</span></div>
+                <p class="field-hint">Выделяйте столько памяти, сколько нужно сборке: Java резервирует выделенный объём целиком, поэтому слишком много давать не стоит.</p>
+              </div>
 
-          <div class="card pad">
-            <div class="card-head"><h3>Многопоток</h3></div>
-            <label class="field">
-              <span class="field-label">Рабочих потоков C2ME</span>
-              <select id="setBoostThreads" class="select wide">
-                <option value="0">Авто (рекомендуется)</option>
-              </select>
-              <span class="field-hint" id="setBoostThreadsHint">Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора.</span>
-            </label>
-          </div>
+              <div class="card pad">
+                <div class="card-head"><h3>Java</h3><span class="badge" id="setJavaBadge">авто</span></div>
+                <div class="path-box" id="setJavaPath">определяется…</div>
+                <div class="row-gap">
+                  <button class="btn btn-ghost btn-sm" id="btnPickJava"><svg class="ic"><use href="#i-folder"/></svg>Выбрать java.exe</button>
+                  <button class="btn btn-ghost btn-sm" id="btnResetJava"><svg class="ic"><use href="#i-back"/></svg>Автоподбор</button>
+                </div>
+              </div>
 
-          <div class="card pad">
-            <div class="card-head"><h3>Резервные копии и папки</h3></div>
-            <div class="quick-grid">
-              <button class="quick" data-action="backup"><svg class="ic"><use href="#i-archive"/></svg><span>Сделать бэкап</span></button>
-              <button class="quick" data-open="backups"><svg class="ic"><use href="#i-folder"/></svg><span>Папка бэкапов</span></button>
-              <button class="quick" data-open="config"><svg class="ic"><use href="#i-sliders"/></svg><span>Папка конфигов</span></button>
-              <button class="quick" data-open="mc"><svg class="ic"><use href="#i-folder"/></svg><span>Папка .minecraft</span></button>
+              <div class="card pad">
+                <div class="card-head"><h3>Многопоток</h3></div>
+                <label class="field">
+                  <span class="field-label">Рабочих потоков C2ME</span>
+                  <select id="setBoostThreads" class="select wide">
+                    <option value="0">Авто (рекомендуется)</option>
+                  </select>
+                  <span class="field-hint" id="setBoostThreadsHint">Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора.</span>
+                </label>
+              </div>
             </div>
-            <p class="field-hint" style="margin-top:14px">Бэкапы складываются в <code>launcher-backups</code> внутри сборки. Восстановить вручную: распаковать <code>mods/</code>, <code>config/</code>, <code>shaderpacks/</code>, <code>resourcepacks/</code> и <code>options.txt</code> из архива в папку сборки.</p>
+
+            <div class="settings-col">
+              <div class="card pad" id="updCard">
+                <div class="card-head"><h3>Обновления</h3><span class="badge cyan" id="updBadge">Сборка №…</span></div>
+                <div class="upd-status" id="updStatus">Проверяю обновления…</div>
+                <div class="upd-progress hidden" id="updProgress"><div class="upd-progress-bar" id="updProgressBar"></div></div>
+                <div class="upd-notes hidden" id="updNotesBox"></div>
+                <div class="row-gap">
+                  <button class="btn btn-primary btn-sm hidden" id="btnUpdInstall" type="button"><svg class="ic"><use href="#i-download"/></svg><span id="btnUpdInstallText">Обновить и перезапустить</span></button>
+                  <button class="btn btn-ghost btn-sm" id="btnUpdCheck" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Проверить обновления</button>
+                  <button class="btn btn-ghost btn-sm hidden" id="btnUpdPostpone" type="button">Позже</button>
+                  <button class="btn btn-ghost btn-sm" id="btnUpdReleases" type="button"><svg class="ic"><use href="#i-external"/></svg>Релизы на GitHub</button>
+                </div>
+                <div class="upd-row">
+                  <div><b>Автообновления</b><div class="field-hint">При запуске лаунчер сам проверяет новые сборки, скачивает их в фоне и предлагает обновиться.</div></div>
+                  <label class="switch" title="Автообновления"><input type="checkbox" id="updAuto" checked><span></span></label>
+                </div>
+              </div>
+
+              <div class="card pad">
+                <div class="card-head"><h3>Сборка Minecraft</h3></div>
+                <label class="field">
+                  <span class="field-label">Папка .minecraft</span>
+                  <div class="path-row"><div class="path-box" id="setMcDir">—</div><button class="btn btn-ghost btn-sm" id="btnPickMcDir">Изменить</button></div>
+                </label>
+                <label class="field">
+                  <span class="field-label">Версия (профиль)</span>
+                  <select id="setVersion" class="select wide"></select>
+                </label>
+                <div class="row-gap">
+                  <button class="btn btn-ghost btn-sm" data-open="instance"><svg class="ic"><use href="#i-external"/></svg>Открыть папку сборки</button>
+                  <button class="btn btn-ghost btn-sm" id="btnIntegrity"><svg class="ic"><use href="#i-shield"/></svg>Проверить целостность</button>
+                </div>
+                <div class="integrity-result hidden" id="integrityResult"></div>
+              </div>
+
+              <div class="card pad">
+                <div class="card-head"><h3>Резервные копии и папки</h3></div>
+                <div class="quick-grid">
+                  <button class="quick" data-action="backup"><svg class="ic"><use href="#i-archive"/></svg><span>Сделать бэкап</span></button>
+                  <button class="quick" data-open="backups"><svg class="ic"><use href="#i-folder"/></svg><span>Папка бэкапов</span></button>
+                  <button class="quick" data-open="config"><svg class="ic"><use href="#i-sliders"/></svg><span>Папка конфигов</span></button>
+                  <button class="quick" data-open="mc"><svg class="ic"><use href="#i-folder"/></svg><span>Папка .minecraft</span></button>
+                </div>
+                <p class="field-hint" style="margin-top:14px">Бэкапы складываются в <code>launcher-backups</code> внутри сборки. Восстановить вручную: распаковать <code>mods/</code>, <code>config/</code>, <code>shaderpacks/</code>, <code>resourcepacks/</code> и <code>options.txt</code> из архива в папку сборки.</p>
+              </div>
+            </div>
           </div>
 
           <div class="card pad span-2 migration-card" id="migrationCard">

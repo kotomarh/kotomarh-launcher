@@ -689,10 +689,6 @@ function registerIpc() {
     return updater.install();
   }));
   ipcMain.handle('updates:postpone', wrap(async () => updater.postpone()));
-  ipcMain.handle('updates:publish', wrap(async (opts) => updater.publish(opts || {})));
-  ipcMain.handle('updates:pickExe', wrap(async () => updater.pickExe()));
-  ipcMain.handle('updates:setToken', wrap(async (token) => updater.setToken(token)));
-  ipcMain.handle('updates:clearToken', wrap(async () => updater.clearToken()));
 }
 
 function setupBus() {

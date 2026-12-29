@@ -177,10 +177,6 @@ contextBridge.exposeInMainWorld('api', {
     download: () => invoke('updates:download'),
     install: () => invoke('updates:install'),
     postpone: () => invoke('updates:postpone'),
-    publish: (opts) => invoke('updates:publish', opts || {}),
-    pickExe: () => invoke('updates:pickExe'),
-    setToken: (token) => invoke('updates:setToken', token),
-    clearToken: () => invoke('updates:clearToken'),
   },
   getPathForFile: (file) => {
     try {

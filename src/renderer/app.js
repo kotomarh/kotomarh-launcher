@@ -120,7 +120,7 @@ const state = {
     log: '', logOpen: false, logAt: 0, lastSocialKey: '',
   },
   radmin: { info: null, scanning: false, error: '', at: 0, network: '', touched: false },
-  updates: { state: null, loaded: false, publishNotes: '' },
+  updates: { state: null, loaded: false },
   perf: {
     status: null,
     lastSample: null,
@@ -4085,58 +4085,6 @@ function renderUpdatesUi() {
   // Автообновления
   const auto = $('#updAuto');
   if (auto) auto.checked = st.autoUpdate !== false;
-
-  // Блок автора
-  const tokBadge = $('#updTokenBadge');
-  if (tokBadge) {
-    tokBadge.textContent = st.hasToken ? `токен: ${st.tokenLogin ? '@' + st.tokenLogin : 'сохранён'}` : 'токен не задан';
-    tokBadge.className = 'badge' + (st.hasToken ? ' ok' : '');
-  }
-  const tokInput = $('#updTokenInput');
-  if (tokInput) {
-    tokInput.classList.toggle('hidden', !!st.hasToken);
-    if (st.hasToken) tokInput.value = '';
-  }
-  const btnToken = $('#btnUpdToken');
-  if (btnToken) btnToken.classList.toggle('hidden', !!st.hasToken);
-  const btnForget = $('#btnUpdForgetToken');
-  if (btnForget) btnForget.classList.toggle('hidden', !st.hasToken);
-  const tokStatus = $('#updTokenStatus');
-  if (tokStatus) {
-    tokStatus.textContent = st.hasToken
-      ? `Токен сохранён локально${st.tokenLogin ? ` (@${st.tokenLogin})` : ''}. Он не показывается в интерфейсе и используется только для публикации.`
-      : 'Нужен токен GitHub с правом записи в репозиторий (classic со scope «repo» или fine-grained с Contents: Read and write). Токен хранится только на этом компьютере.';
-  }
-  const pb = $('#updPublishBuild');
-  if (pb) pb.textContent = `№${cur}`;
-  const exeEl = $('#updExePath');
-  const exePath = st.defaultExe || st.lastExe || '';
-  if (exeEl) {
-    exeEl.textContent = exePath || 'EXE не найден — выберите файл вручную';
-    exeEl.title = exePath || '';
-  }
-  const btnPub = $('#btnUpdPublish');
-  const btnPubText = $('#btnUpdPublishText');
-  if (btnPub) btnPub.disabled = publishing || !st.hasToken || !exePath;
-  if (btnPubText) btnPubText.textContent = publishing ? (st.publishStep || 'Публикую…') : `Опубликовать сборку №${cur}`;
-  const pinfo = $('#updPublishInfo');
-  if (pinfo) {
-    if (publishing) {
-      pinfo.textContent = st.publishStep || 'Публикую сборку на GitHub…';
-      pinfo.className = 'field-hint';
-    } else if (st.lastPublishError) {
-      pinfo.textContent = 'Ошибка публикации: ' + st.lastPublishError;
-      pinfo.className = 'field-hint upd-err';
-    } else if (st.lastPublish) {
-      pinfo.innerHTML = `Сборка №${st.lastPublish.build} опубликована ${esc(fmtUpdDate(new Date(st.lastPublish.at || Date.now()).toISOString()))}. <a href="#" class="upd-link" data-upd-open="${esc(st.lastPublish.url || st.releasesUrl || '')}">Открыть релиз на GitHub</a>`;
-      pinfo.className = 'field-hint';
-    } else {
-      pinfo.textContent = st.hasToken
-        ? `Будет создан релиз build-${cur} в репозитории ${st.repo || 'kotomarh/kotomarh-launcher'} с выбранным EXE и описанием. Номер сборки берётся из package.json (kotomarhBuild).`
-        : '';
-      pinfo.className = 'field-hint';
-    }
-  }
 }
 
 async function startUpdateInstall() {
@@ -4194,72 +4142,6 @@ async function postponeUpdate() {
   } catch (e) { toast(e.message, 'error', 5000); }
 }
 
-async function savePublishToken() {
-  const input = $('#updTokenInput');
-  const token = ((input && input.value) || '').trim();
-  if (!token) { toast('Вставьте токен GitHub', 'warn', 3500); return; }
-  const btn = $('#btnUpdToken');
-  const old = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Проверяю…'; }
-  try {
-    const res = await api.updates.setToken(token);
-    if (input) input.value = '';
-    toast(`Токен сохранён${res && res.login ? ` (@${res.login})` : ''}. Теперь можно публиковать обновления.`, 'success', 4800);
-    await loadUpdates();
-  } catch (e) {
-    toast(e.message, 'error', 8000);
-  } finally {
-    if (btn) { btn.disabled = false; btn.innerHTML = old; }
-  }
-}
-
-async function forgetPublishToken() {
-  const ok = await uiConfirm({
-    title: 'Забыть токен GitHub?',
-    text: 'Сохранённый на этом компьютере токен будет удалён из папки лаунчера. Публикация обновлений станет недоступна, пока вы не введёте токен снова.',
-    confirmText: 'Забыть токен',
-    icon: 'trash',
-  });
-  if (!ok) return;
-  try {
-    await api.updates.clearToken();
-    await loadUpdates();
-    toast('Токен удалён', 'info', 2800);
-  } catch (e) { toast(e.message, 'error', 6500); }
-}
-
-async function publishUpdate() {
-  const st = state.updates.state;
-  if (!st) return;
-  if (!st.hasToken) { toast('Сначала сохраните токен GitHub', 'warn', 4000); return; }
-  const build = Number(st.currentBuild) || 0;
-  const exe = st.defaultExe || st.lastExe || '';
-  if (!exe) { toast('Выберите EXE для публикации', 'warn', 4500); return; }
-  const notesEl = $('#updNotes');
-  const notes = ((notesEl && notesEl.value) || '').trim();
-  const exeName = exe.split(/[\\/]/).pop();
-  const ok = await uiConfirm({
-    title: `Опубликовать сборку №${build}?`,
-    text: `EXE «${exeName}» и описание обновления будут загружены в GitHub Releases (${st.repo || 'kotomarh/kotomarh-launcher'}).`,
-    note: 'Остальные лаунчеры увидят сборку при следующей проверке обновлений и смогут обновиться. Загрузка EXE (~95 МБ) может занять пару минут.',
-    confirmText: `Опубликовать сборку №${build}`,
-    icon: 'upload',
-    danger: false,
-  });
-  if (!ok) return;
-  try {
-    const s = await api.updates.publish({ exePath: exe, notes });
-    if (s) state.updates.state = s;
-    state.updates.publishNotes = '';
-    if (notesEl) notesEl.value = '';
-    renderUpdatesUi();
-    if (s && s.lastPublish) toast(`Сборка №${s.lastPublish.build} опубликована на GitHub`, 'success', 6000);
-  } catch (e) {
-    toast('Не удалось опубликовать: ' + e.message, 'error', 10000);
-    try { await loadUpdates(); } catch {}
-  }
-}
-
 function bindUpdates() {
   on('#btnUpdCheck', 'click', async () => {
     const btn = $('#btnUpdCheck');
@@ -4305,36 +4187,6 @@ function bindUpdates() {
       e.target.checked = !onNow;
       toast(err.message, 'error', 6500);
     }
-  });
-
-  on('#btnUpdToken', 'click', savePublishToken);
-  on('#updTokenInput', 'keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); savePublishToken(); }
-  });
-  on('#btnUpdForgetToken', 'click', forgetPublishToken);
-
-  on('#btnUpdPickExe', 'click', async () => {
-    try {
-      const r = await api.updates.pickExe();
-      if (r && !r.canceled && r.path) {
-        await loadUpdates();
-        toast(`EXE выбран: ${r.path}${r.size ? ` (${fmtBytes(r.size)})` : ''}`, 'info', 4200);
-      }
-    } catch (e) { toast(e.message, 'error', 6500); }
-  });
-
-  on('#btnUpdPublish', 'click', publishUpdate);
-
-  const notesEl = $('#updNotes');
-  if (notesEl) notesEl.addEventListener('input', () => { state.updates.publishNotes = notesEl.value; });
-
-  const pinfo = $('#updPublishInfo');
-  if (pinfo) pinfo.addEventListener('click', (e) => {
-    const a = e.target.closest('[data-upd-open]');
-    if (!a) return;
-    e.preventDefault();
-    const url = a.dataset.updOpen;
-    if (url) Promise.resolve(api.shell.openExternal(url)).catch((err) => toast(err.message, 'error', 6000));
   });
 }
 
