@@ -1784,6 +1784,15 @@ function renderHomeBoost() {
     text.textContent = 'C2ME распараллеливает генерацию, загрузку и освещение чанков. Один клик — нужные моды скачаются и настроятся сами.';
     return;
   }
+  if (b.canApply === false && !b.enabled) {
+    badge.textContent = 'Недоступно';
+    badge.className = 'badge';
+    text.textContent = b.c2meUnavailableReason || 'Для этой сборки нет подходящей версии C2ME.';
+    stat.textContent = 'Недоступно';
+    sub.textContent = 'нужен Fabric, NeoForge или Forge';
+    dot.classList.add('hidden');
+    return;
+  }
   if (b.enabled) {
     badge.textContent = `Включён · ${b.threads} потоков`;
     badge.className = 'badge ok';
@@ -2482,7 +2491,7 @@ function applyDynamicTexts() {
   }
   const bd = $('#boostDesc');
   if (bd) {
-    bd.textContent = `C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам скачает нужные версии ${c.ok ? 'под ' + short : 'под вашу сборку'} и настроит конфиг под ваш процессор.`;
+    bd.textContent = `C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам подберёт версии C2ME и оптимизаций ${c.ok ? 'под ' + short : 'под вашу сборку'} и настроит конфиг под ваш процессор.`;
   }
   // Стартовые подписи каталогов, пока результаты ещё не загружены
   const ctx = { mc: c.mc, loader: c.loaderKey };
@@ -3100,8 +3109,8 @@ function compHtml(item) {
     badge = '<span class="badge warn">Обновить</span>';
   } else if (item.latestError) {
     cls = 'error';
-    right = `<div class="comp-ver" title="${esc(item.latestError)}">${esc(item.latestError)}</div>`;
-    badge = '<span class="badge err">Нет версии</span>';
+    right = `<div class="comp-ver" title="${esc(item.latestError)}">—</div>`;
+    badge = `<span class="badge err" title="${esc(item.latestError)}">Нет версии</span>`;
   } else {
     right = `<div class="comp-ver">${esc(item.latest?.version || '')}</div>`;
     badge = '<span class="badge cyan">Будет установлен</span>';
@@ -3135,9 +3144,10 @@ function setBoostButtons() {
     applyBtn.disabled = true;
     applyBtn.innerHTML = `<span class="spinner dark"></span><span>Настраиваю…</span>`;
   } else {
-    applyBtn.disabled = false;
-    const label = st && st.enabled ? 'Проверить и обновить' : 'Включить многопоток';
-    applyBtn.innerHTML = `${icon('zap', 'ic fill')}<span>${esc(label)}</span>`;
+    const blocked = !!(st && st.canApply === false);
+    applyBtn.disabled = blocked;
+    const label = blocked ? 'Недоступно для этой сборки' : (st && st.enabled ? 'Проверить и обновить' : 'Включить многопоток');
+    applyBtn.innerHTML = `${icon('zap', 'ic fill')}<span id="btnBoostApplyText">${esc(label)}</span>`;
   }
   const roll = $('#btnBoostRollback');
   const active = st ? (st.backups || []).find((b) => !b.rolledBackAt) : null;
@@ -3155,13 +3165,31 @@ function renderBoost() {
   const st = state.boost;
   if (!st) return;
   const manual = !!(state.info && state.info.settings.boostThreads);
+  const blocked = st.canApply === false;
   const cores = st.cpu.physical && st.cpu.physical * 2 === st.cpu.logical ? ` (${st.cpu.physical} ядер / ${st.cpu.logical} потоков)` : ` (${st.cpu.logical} потоков)`;
-  $('#boostCpu').innerHTML =
-    `${icon('cpu')}<span><b>${esc(st.cpu.model)}</b>${cores} → C2ME получит <b>${st.threads} рабочих потоков</b>${manual ? ' (выбрано вручную)' : ' (авто: половина потоков CPU)'}</span>`;
+  const threadsText = blocked
+    ? 'C2ME для этой сборки недоступен'
+    : `C2ME получит <b>${st.threads} рабочих потоков</b>${manual ? ' (выбрано вручную)' : ' (авто: половина потоков CPU)'}`;
+  $('#boostCpu').innerHTML = `${icon('cpu')}<span><b>${esc(st.cpu.model)}</b>${cores} → ${threadsText}</span>`;
+  const un = $('#boostUnavailable');
+  if (un) {
+    if (blocked) {
+      un.classList.remove('hidden');
+      un.innerHTML = `${icon('info')}<span><b>Многопоточный движок недоступен для этой сборки.</b> ${esc(st.c2meUnavailableReason || '')}</span>`;
+    } else {
+      un.classList.add('hidden');
+      un.innerHTML = '';
+    }
+  }
   $('#boostRing').classList.toggle('on', !!st.enabled);
   $('#boostRingState').textContent = st.enabled ? 'Вкл' : st.c2meInstalled && st.configThreads !== null ? 'Пауза' : 'Выкл';
   $('#boostTitle').textContent = st.enabled ? `Многопоток включён · ${st.threads} потоков` : 'Многопоточный движок чанков';
-  $('#boostInstalledLabel').textContent = `Установлено ${st.installedCount} из ${st.total}`;
+  const target = st.c2meTarget && st.c2meTarget.loader && st.c2meTarget.loader !== '?'
+    ? ` · ${st.c2meTarget.loader}${st.c2meTarget.mcVersion && st.c2meTarget.mcVersion !== '?' ? ' ' + st.c2meTarget.mcVersion : ''}`
+    : '';
+  $('#boostInstalledLabel').textContent = st.total
+    ? `Установлено ${st.installedCount} из ${st.total}${target}${st.unavailableCount ? ` · недоступно: ${st.unavailableCount}` : ''}`
+    : 'Для этой сборки нет подходящих компонентов';
   $('#boostComponents').innerHTML = st.items.map(compHtml).join('');
   const backups = st.backups || [];
   $('#boostBackups').innerHTML = backups.length
@@ -3242,6 +3270,7 @@ function handleBoostProgress(p) {
 
 async function applyBoost() {
   if (state.boostApplying || state.boostRollingBack) return;
+  if (state.boost && state.boost.canApply === false) return;
   state.boostApplying = true;
   setBoostButtons();
   bpRows.clear();
@@ -3256,11 +3285,14 @@ async function applyBoost() {
     if (r.added.length) parts.push(`установлено ${r.added.length}`);
     if (r.updated.length) parts.push(`обновлено ${r.updated.length}`);
     if (r.skipped.length) parts.push(`уже были ${r.skipped.length}`);
+    if (r.unavailable && r.unavailable.length) parts.push(`недоступно ${r.unavailable.length}`);
     if (r.errors.length) parts.push(`ошибок ${r.errors.length}`);
-    $('#boostProgressTitle').textContent = `Готово: ${parts.join(', ') || 'без изменений'} · c2me.toml → ${r.configThreads} потоков`;
+    const cfgPart = r.configThreads !== null && r.configThreads !== undefined ? ` · c2me.toml → ${r.configThreads} потоков` : ' · c2me.toml не изменён';
+    $('#boostProgressTitle').textContent = `Готово: ${parts.join(', ') || 'без изменений'}${cfgPart}`;
     $('#boostProgressFill').style.width = '100%';
     $('#boostProgressPercent').textContent = '100%';
     if (r.errors.length) toast(`Многопоток настроен, но не всё гладко:\n${r.errors.join('\n')}`, 'warn', 8000);
+    else if (r.configThreads === null || r.configThreads === undefined) toast('Моды установлены, но C2ME не установлен — c2me.toml не изменён', 'warn', 7000);
     else if (r.added.length || r.updated.length) toast(`Многопоток включён: ${r.configThreads} рабочих потоков C2ME`, 'success', 4600);
     else toast('Всё уже было установлено — c2me.toml обновлён', 'success', 3600);
   } catch (e) {

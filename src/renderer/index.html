@@ -518,8 +518,9 @@
           <div class="boost-info">
             <div class="eyebrow">Многопоточность</div>
             <h2 class="hero-title" id="boostTitle">Многопоточный движок чанков</h2>
-            <p class="hero-sub" id="boostDesc">C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам скачает нужные версии под вашу сборку и настроит конфиг под ваш процессор.</p>
+            <p class="hero-sub" id="boostDesc">C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам подберёт версии C2ME и оптимизаций под ваш загрузчик и версию Minecraft и настроит конфиг под процессор.</p>
             <div class="boost-cpu" id="boostCpu"><svg class="ic"><use href="#i-cpu"/></svg><span>Определение процессора…</span></div>
+            <div class="boost-unavailable hidden" id="boostUnavailable"></div>
             <div class="hero-actions">
               <button class="btn btn-play" id="btnBoostApply"><svg class="ic"><use href="#i-zap"/></svg><span id="btnBoostApplyText">Включить многопоток</span></button>
               <button class="btn btn-ghost hidden" id="btnBoostRollback"><svg class="ic"><use href="#i-back"/></svg>Откатить изменения</button>

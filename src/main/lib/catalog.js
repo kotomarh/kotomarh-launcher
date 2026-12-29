@@ -123,9 +123,9 @@ async function identifyInstalled(force = false) {
     }
 
     const projects = {};
-    // Кураторские записи (C2ME с CurseForge) сохраняем, если файл ещё на месте
+    // Кураторские записи (C2ME из boost.js, ручные) сохраняем, если файл ещё на месте
     for (const [pid, p] of Object.entries(st.projects)) {
-      if (p.source === 'curseforge' || p.source === 'manual') {
+      if (p.source === 'curseforge' || p.source === 'manual' || pid === 'c2me') {
         const still = list.find((m) => m.realName === p.realName || m.fileName === p.fileName);
         if (still) projects[pid] = { ...p, fileName: still.fileName };
       }

@@ -8,7 +8,7 @@ const bus = require('./bus');
 const settings = require('./settings');
 const mods = require('./mods');
 const catalog = require('./catalog');
-const { readJson, writeJson, ensureDir, nowStamp, downloadToFile, formatBytes } = require('./util');
+const { readJson, writeJson, ensureDir, nowStamp } = require('./util');
 
 const C2ME = {
   key: 'c2me',
@@ -17,17 +17,14 @@ const C2ME = {
   slug: 'c2me',
   projectId: 'c2me',
   why: 'Главное: генерация, загрузка и освещение чанков в несколько потоков',
-  special: {
-    projectId: 'c2me',
-    versionId: 'cf-9344813',
-    versionNumber: '0.4.0-alpha.0.124',
-    fileName: 'c2me-neoforge-mc1.21.1-0.4.0-alpha.0.124.jar',
-    url: 'https://mediafilez.forgecdn.net/files/9344/813/c2me-neoforge-mc1.21.1-0.4.0-alpha.0.124.jar',
-    sha1: '469497c209e77742a85020845a361851f14d99e2',
-    sha512: 'ad5675893a856663659b4d73285d154615e6c1924fef0f52513e3f07895ba474e3629778087aa8ec0edcfd802c21ee773f6483397bde858ff30a2b62887b208b',
-    size: 3717706,
-    dependencies: [],
-  },
+};
+
+// C2ME публикуется отдельными проектами под каждый загрузчик; конкретную версию
+// под текущую сборку подбирает catalog.resolveVersion по загрузчику и версии Minecraft.
+const C2ME_PROJECTS = {
+  Fabric: 'c2me-fabric',
+  NeoForge: 'c2me-neoforge',
+  Forge: 'c2mef',
 };
 
 const RECOMMENDED = [
@@ -51,7 +48,50 @@ function emitProgress(p) {
 }
 
 function normVer(v) {
-  return String(v || '').replace(/\+.*$/, '').trim();
+  // Отрезаем только хвост с версией Minecraft: "0.2.0+alpha.11.18+1.20.1" → "0.2.0+alpha.11.18"
+  return String(v || '').replace(/[\s+][0-9][0-9A-Za-z.\-]*$/, '').trim();
+}
+
+function c2meProjectFor(loader) {
+  return C2ME_PROJECTS[loader] || '';
+}
+
+function isNoVersionError(message) {
+  return /^У мода нет версии/.test(String(message || ''));
+}
+
+function c2meUnsupportedText(info, rawError) {
+  const loader = info && info.loader ? info.loader : '?';
+  const mc = info && info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : 'этой версии';
+  if (!isNoVersionError(rawError) && rawError) return rawError;
+  if (!c2meProjectFor(loader)) {
+    return `C2ME и оптимизации требуют Fabric, NeoForge или Forge — ванильная сборка (${mc}) не поддерживается.`;
+  }
+  if (loader === 'Forge') return `C2ME для Forge есть только для Minecraft 1.20.1 — для ${mc} версии нет.`;
+  if (loader === 'NeoForge') return `C2ME для NeoForge не поддерживает Minecraft ${mc} (есть для 1.21.1 и 1.21.5+).`;
+  if (loader === 'Fabric') return `C2ME для Fabric не поддерживает Minecraft ${mc} (есть для 1.17.1+).`;
+  return `C2ME не поддерживает ${loader} ${mc}.`;
+}
+
+async function resolveLatestFor(rec, info) {
+  if (rec.key === 'c2me') {
+    const slug = c2meProjectFor(info.loader);
+    if (!slug) return { latest: null, latestError: c2meUnsupportedText(info, '') };
+    try {
+      return { latest: await catalog.resolveVersion(slug, { kind: 'mod' }) };
+    } catch (e) {
+      return { latest: null, latestError: c2meUnsupportedText(info, e.message) };
+    }
+  }
+  if (!c2meProjectFor(info.loader)) {
+    const mc = info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : 'этой версии';
+    return { latest: null, latestError: `Мод не поддерживает ванильную сборку (${mc}) — нужен Fabric, NeoForge или Forge.` };
+  }
+  try {
+    return { latest: await catalog.resolveVersion(rec.projectId) };
+  } catch (e) {
+    return { latest: null, latestError: e.message };
+  }
 }
 
 function instanceDir() {
@@ -159,6 +199,7 @@ function listBackups() {
 }
 
 async function boostStatus() {
+  const info = settings.getInstanceInfo();
   const projects = await catalog.identifyInstalled().catch(() => catalog.loadState().projects);
   const list = mods.listMods();
   const c2meMeta = list.find((m) => m.modId === 'c2me');
@@ -166,18 +207,17 @@ async function boostStatus() {
   const configThreads = readC2meConfigThreads();
   const items = [];
   let installedCount = 0;
+  let c2meAvailable = false;
+  let c2meUnavailableReason = '';
   for (const rec of RECOMMENDED) {
     const installed = findInstalled(rec, list, projects);
-    let latest = null;
-    let latestError = '';
-    if (rec.special) {
-      latest = rec.special;
-    } else {
-      try {
-        latest = await catalog.resolveVersion(rec.projectId);
-      } catch (e) {
-        latestError = e.message;
-      }
+    const resolved = await resolveLatestFor(rec, info);
+    const latest = resolved.latest;
+    const latestError = resolved.latestError || '';
+    const available = !!latest || !!installed;
+    if (rec.key === 'c2me') {
+      c2meAvailable = available;
+      if (!available) c2meUnavailableReason = latestError || c2meUnsupportedText(info, '');
     }
     let state = 'missing';
     if (installed) {
@@ -191,25 +231,33 @@ async function boostStatus() {
       slug: rec.slug,
       projectId: rec.projectId,
       why: rec.why,
+      available,
       installed: installed ? { version: installed.versionNumber, fileName: installed.fileName } : null,
       latest: latest ? { version: latest.versionNumber, fileName: latest.fileName, size: latest.size, type: latest.versionType || 'release' } : null,
       latestError,
       state,
     });
   }
+  const total = items.filter((it) => it.available).length;
   const cpus = os.cpus();
   const cpuModel = (cpus[0]?.model || 'Процессор').replace(/\s+/g, ' ').trim();
   const enabled = !!c2meMeta && configThreads !== null && !!c2meMeta.enabled;
+  const c2meProject = c2meProjectFor(info.loader);
   return {
     enabled,
     c2meInstalled: !!c2meMeta,
     c2meEnabled: !!c2meMeta && c2meMeta.enabled,
+    c2meAvailable,
+    c2meUnavailableReason: c2meAvailable ? '' : c2meUnavailableReason,
+    canApply: c2meAvailable,
+    c2meTarget: { loader: info.loader || '?', mcVersion: info.mcVersion || '?', project: c2meProject },
     configThreads,
     threads,
     cpu: { model: cpuModel, logical: cpus.length, physical: Math.max(1, Math.round(cpus.length / 2)) },
     items,
     installedCount,
-    total: RECOMMENDED.length,
+    total,
+    unavailableCount: items.length - total,
     backups: listBackups(),
   };
 }
@@ -219,9 +267,47 @@ async function applyBoost() {
   applying = true;
   try {
     const instDir = instanceDir();
+    const info = settings.getInstanceInfo();
     const projects = await catalog.identifyInstalled(true).catch(() => catalog.loadState().projects);
     const list = mods.listMods();
     const threads = targetThreads();
+
+    emitProgress({ stage: 'start', text: 'Подбор версий под сборку…', percent: 0 });
+
+    // Сначала подбираем версии под текущий загрузчик и версию Minecraft.
+    // Бэкап и c2me.toml не создаём, если C2ME для этой сборки недоступен.
+    const planned = [];
+    const skipped = [];
+    const unavailable = [];
+    const errors = [];
+    const preRows = [];
+    let c2meBlocked = '';
+    for (const rec of RECOMMENDED) {
+      const resolved = await resolveLatestFor(rec, info);
+      if (!resolved.latest) {
+        if (rec.key === 'c2me') {
+          c2meBlocked = resolved.latestError || c2meUnsupportedText(info, '');
+          break;
+        }
+        if (isNoVersionError(resolved.latestError)) {
+          unavailable.push({ projectId: rec.projectId, key: rec.key, title: rec.title, reason: resolved.latestError });
+          preRows.push({ stage: 'item', key: rec.key, status: 'skip', text: `${rec.name}: нет версии для этой сборки — пропущено` });
+        } else {
+          errors.push(`${rec.name}: ${resolved.latestError}`);
+          preRows.push({ stage: 'item', key: rec.key, status: 'error', text: `${rec.name}: ${resolved.latestError}` });
+        }
+        continue;
+      }
+      const installed = findInstalled(rec, list, projects);
+      if (installed && sameAsLatest(rec, installed, resolved.latest)) {
+        skipped.push({ projectId: rec.projectId, title: rec.title, versionNumber: installed.versionNumber });
+        preRows.push({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${installed.versionNumber} — уже установлен`, skip: true });
+        continue;
+      }
+      planned.push({ rec, latest: resolved.latest, installed });
+    }
+    if (c2meBlocked) throw new Error(c2meBlocked);
+
     const stamp = nowStamp();
     const backupId = `boost-${stamp}`;
     const backupDir = path.join(backupsRoot(), backupId);
@@ -233,8 +319,9 @@ async function applyBoost() {
       threads,
       added: [],
       replaced: [],
-      skipped: [],
-      errors: [],
+      skipped,
+      unavailable,
+      errors,
       config: null,
     };
     ensureDir(backupDir);
@@ -242,31 +329,9 @@ async function applyBoost() {
     const saveManifest = () => writeJson(path.join(backupDir, 'manifest.json'), manifest);
     saveManifest();
 
-    emitProgress({ stage: 'start', text: 'Резервная копия и подготовка…', percent: 0 });
+    emitProgress({ stage: 'start', text: 'Резервная копия и установка…', percent: 0 });
+    for (const row of preRows) emitProgress(row);
     await fsp.mkdir(path.join(backupDir, 'mods'), { recursive: true });
-
-    const planned = [];
-    for (const rec of RECOMMENDED) {
-      let latest;
-      if (rec.special) latest = rec.special;
-      else {
-        try {
-          latest = await catalog.resolveVersion(rec.projectId);
-        } catch (e) {
-          manifest.errors.push(`${rec.name}: ${e.message}`);
-          emitProgress({ stage: 'item', key: rec.key, status: 'error', text: `${rec.name}: ${e.message}` });
-          continue;
-        }
-      }
-      const installed = findInstalled(rec, list, projects);
-      if (installed && sameAsLatest(rec, installed, latest)) {
-        manifest.skipped.push({ projectId: rec.projectId, title: rec.title, versionNumber: installed.versionNumber });
-        emitProgress({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${installed.versionNumber} — уже установлен`, skip: true });
-        continue;
-      }
-      planned.push({ rec, latest, installed });
-    }
-    saveManifest();
 
     let idx = 0;
     for (const { rec, latest, installed } of planned) {
@@ -280,7 +345,7 @@ async function applyBoost() {
         percent: Math.round(((idx - 1) / Math.max(1, planned.length)) * 90),
       });
       try {
-        let oldFile = isUpdate ? installed.fileName : '';
+        const oldFile = isUpdate ? installed.fileName : '';
         // Бэкап старого файла до замены
         if (isUpdate && oldFile) {
           const oldAbs = path.join(instDir, 'mods', oldFile);
@@ -288,40 +353,20 @@ async function applyBoost() {
             await fsp.copyFile(oldAbs, path.join(backupDir, 'mods', oldFile));
           }
         }
-        let report;
-        if (rec.special) {
-          const tmp = path.join(catalog.tmpDir(), `${Date.now()}-${latest.fileName}`);
-          await downloadToFile(latest.url, tmp, { sha1: latest.sha1 || undefined, sha512: latest.sha512 || undefined });
-          try {
-            report = await mods.importFile(tmp, { fileName: latest.fileName });
-          } finally {
-            fsp.unlink(tmp).catch(() => {});
-          }
-          if (report.status === 'skipped' || report.status === 'error') throw new Error(report.reason || 'Не удалось установить мод');
-          const st = catalog.loadState();
-          st.projects.c2me = {
-            projectId: 'c2me', slug: 'c2me', title: 'C2ME',
-            versionId: latest.versionId, versionNumber: latest.versionNumber,
-            fileName: report.file || latest.fileName,
-            source: 'curseforge', installedAt: Date.now(),
-          };
-          catalog.saveState();
-        } else {
-          report = await catalog.downloadVersion(latest, { projectId: rec.projectId, slug: rec.slug, title: rec.title });
-        }
+        const report = await catalog.downloadVersion(latest, { projectId: rec.projectId, slug: rec.slug, title: rec.title });
         const newFile = report.file || latest.fileName;
         if (isUpdate) {
           manifest.replaced.push({
             projectId: rec.projectId, key: rec.key, title: rec.title,
             oldFile, newFile, oldVersionNumber: installed.versionNumber, oldVersionId: installed.versionId,
             newVersionNumber: latest.versionNumber, newVersionId: latest.versionId,
-            slug: rec.slug, source: rec.special ? 'curseforge' : 'modrinth',
+            slug: rec.slug, source: 'modrinth',
           });
         } else {
           manifest.added.push({
             projectId: rec.projectId, key: rec.key, title: rec.title,
             fileName: newFile, versionNumber: latest.versionNumber, versionId: latest.versionId,
-            slug: rec.slug, source: rec.special ? 'curseforge' : 'modrinth',
+            slug: rec.slug, source: 'modrinth',
           });
         }
         saveManifest();
@@ -333,19 +378,23 @@ async function applyBoost() {
       }
     }
 
-    // Настраиваем c2me.toml
-    emitProgress({ stage: 'config', text: 'Настройка c2me.toml под процессор…', percent: 94 });
-    const cfgPath = c2meConfigPath();
-    ensureDir(path.dirname(cfgPath));
-    const existed = fs.existsSync(cfgPath);
-    const oldContent = existed ? await fsp.readFile(cfgPath, 'utf8') : '';
-    if (existed) await fsp.writeFile(path.join(backupDir, 'c2me.toml'), oldContent, 'utf8');
-    const newContent = patchC2meConfig(oldContent, threads);
-    await fsp.writeFile(cfgPath, newContent, 'utf8');
-    manifest.config = { file: 'config/c2me.toml', existed, threads };
-    saveManifest();
+    // c2me.toml настраиваем только если C2ME действительно есть в сборке после установки
+    const c2meNow = mods.listMods().some((m) => m.modId === 'c2me');
+    if (c2meNow) {
+      emitProgress({ stage: 'config', text: 'Настройка c2me.toml под процессор…', percent: 94 });
+      const cfgPath = c2meConfigPath();
+      ensureDir(path.dirname(cfgPath));
+      const existed = fs.existsSync(cfgPath);
+      const oldContent = existed ? await fsp.readFile(cfgPath, 'utf8') : '';
+      if (existed) await fsp.writeFile(path.join(backupDir, 'c2me.toml'), oldContent, 'utf8');
+      const newContent = patchC2meConfig(oldContent, threads);
+      await fsp.writeFile(cfgPath, newContent, 'utf8');
+      manifest.config = { file: 'config/c2me.toml', existed, threads };
+      saveManifest();
+    }
 
-    emitProgress({ stage: 'done', text: 'Многопоток включён', percent: 100 });
+    const configThreads = c2meNow ? readC2meConfigThreads() : null;
+    emitProgress({ stage: 'done', text: c2meNow ? 'Многопоток включён' : 'Готово', percent: 100 });
     bus.emit('mods:changed');
     return {
       ok: true,
@@ -354,8 +403,10 @@ async function applyBoost() {
       added: manifest.added,
       updated: manifest.replaced,
       skipped: manifest.skipped,
+      unavailable: manifest.unavailable,
       errors: manifest.errors,
-      configThreads: readC2meConfigThreads(),
+      configThreads,
+      c2meInstalled: c2meNow,
     };
   } finally {
     applying = false;
