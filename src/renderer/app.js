@@ -2049,15 +2049,7 @@ function renderSettings() {
   const bth = $('#setBoostThreadsHint');
   if (bth) bth.textContent = `Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора (у вас ${logical} логических потоков → ${autoThreads}). Настройка применяется к Kotomarh Multithread.`;
 
-  const pEnabled = $('#setProxyEnabled');
-  if (pEnabled) pEnabled.checked = !!s.proxyEnabled;
-  const pUrl = $('#setProxyUrl');
-  if (pUrl && document.activeElement !== pUrl) pUrl.value = s.proxyUrl || 'http://127.0.0.1:10810';
-  const pBadge = $('#setProxyBadge');
-  if (pBadge) {
-    pBadge.textContent = s.proxyEnabled ? 'вкл' : 'выкл';
-    pBadge.className = s.proxyEnabled ? 'badge ok' : 'badge';
-  }
+  renderVpnSettings();
 
   renderUpdatesUi();
   renderOpenCodeUi();
@@ -4970,54 +4962,26 @@ function bindSettings() {
     } catch (err) { toast(err.message, 'error'); }
   });
 
-  on('#setProxyEnabled', 'change', async (e) => {
-    try {
-      await api.settings.update({ proxyEnabled: !!e.target.checked });
-      await refreshInfo();
-      toast(e.target.checked ? 'Прокси включён для лаунчера и загрузок Minecraft' : 'Прокси выключен', 'success', 2400);
-    } catch (err) {
-      e.target.checked = !e.target.checked;
-      toast(err.message, 'error');
+  on('#setVpnEnabled', 'change', async (e) => {
+    const want = !!e.target.checked;
+    const st = state.vpn;
+    if (!st || !state.vpnUi.loaded) {
+      e.target.checked = false;
+      await refreshVpnState(false);
     }
-  });
-  on('#setProxyUrl', 'change', async (e) => {
-    const v = String(e.target.value || '').trim() || 'http://127.0.0.1:10810';
-    try {
-      await api.settings.update({ proxyUrl: v });
-      await refreshInfo();
-      const resEl = $('#proxyTestResult');
-      if (resEl) { resEl.textContent = ''; resEl.style.color = ''; }
-      toast('Адрес прокси сохранён', 'success', 2000);
-    } catch (err) { toast(err.message, 'error'); }
-  });
-  on('#btnProxyTest', 'click', async () => {
-    const btn = $('#btnProxyTest');
-    const lbl = $('#btnProxyTestText');
-    const resEl = $('#proxyTestResult');
-    if (!btn || btn.disabled) return;
-    const url = String(($('#setProxyUrl') && $('#setProxyUrl').value) || '').trim();
-    btn.disabled = true;
-    if (lbl) lbl.textContent = 'Проверяю…';
-    if (resEl) { resEl.textContent = ''; resEl.style.color = ''; }
-    try {
-      const r = await api.settings.testProxy(url);
-      if (resEl) {
-        if (r && r.ok) {
-          resEl.textContent = `Прокси работает: CurseForge ответил за ${r.ms} мс`;
-          resEl.style.color = '#22c55e';
-        } else {
-          resEl.textContent = `Не удалось: ${(r && r.error) || 'неизвестная ошибка'}`;
-          resEl.style.color = '#ef4444';
-        }
-      }
-    } catch (e) {
-      if (resEl) { resEl.textContent = `Не удалось: ${e.message || e}`; resEl.style.color = '#ef4444'; }
-    } finally {
-      btn.disabled = false;
-      if (lbl) lbl.textContent = 'Проверить соединение';
+    const cur = state.vpn;
+    if (want && (!cur || !cur.account)) {
+      e.target.checked = false;
+      openVpnPanel();
+      const em = $('#vpnEmail');
+      if (em) em.focus();
+      renderVpnSettings();
+      return;
     }
+    await vpnTogglePower(want);
+    renderVpnSettings();
   });
-
+  on('#btnVpnOpenPanel', 'click', () => openVpnPanel());
   on('#setRam', 'input', (e) => { $('#setRamLabel').textContent = ramLabel(Number(e.target.value)); });
   on('#setRam', 'change', async (e) => {
     try {
@@ -10357,7 +10321,37 @@ function vpnStepMessage(sn) {
   }
 }
 
+function renderVpnSettings() {
+  const cb = $('#setVpnEnabled');
+  const badge = $('#setVpnBadge');
+  const status = $('#setVpnStatus');
+  const st = state.vpn;
+  const ui = state.vpnUi || {};
+  const logged = !!(st && st.account && st.account.email);
+  const on = !!(st && st.enabled);
+  if (cb) {
+    cb.checked = on;
+    cb.disabled = !!ui.powerBusy || (!!st && !st.available);
+  }
+  if (badge) {
+    badge.textContent = on ? (st && st.on ? 'вкл' : 'подкл…') : 'выкл';
+    badge.className = st && st.on ? 'badge ok' : (on ? 'badge warn' : 'badge');
+  }
+  if (status) {
+    let txt = 'Только для лаунчера: каталог, загрузки Minecraft, версии и Java. Другие программы и система не затрагиваются.';
+    if (!st) txt = 'Загрузка…';
+    else if (!st.available) txt = 'Ядро Arman VPN не найдено.';
+    else if (!logged) txt = 'Войдите в аккаунт Firefox в панели VPN — переключатель включает VPN только для лаунчера.';
+    else if (ui.powerBusy) txt = 'Переключаем VPN…';
+    else if (st.error) txt = 'Ошибка VPN: ' + st.error;
+    else if (on && st.on) txt = 'VPN подключён и работает только внутри лаунчера — другие программы и система не затрагиваются.';
+    else if (on) txt = 'Подключение через Arman VPN… Другие программы и система не затрагиваются.';
+    status.textContent = txt;
+  }
+}
+
 function renderVpn() {
+  renderVpnSettings();
   const ui = state.vpnUi;
   const fab = $('#vpnFab');
   const panel = $('#vpnPanel');
@@ -10377,7 +10371,7 @@ function renderVpn() {
     const pb0 = $('#vpnPowerBtn'); if (pb0) { pb0.disabled = true; pb0.classList.remove('on'); pb0.title = 'Включить VPN'; }
     const err0 = $('#vpnError'); if (err0) { err0.textContent = ui.loadError || ''; err0.classList.toggle('hidden', !ui.loadError); }
     const notice0 = $('#vpnNotice'); if (notice0) { notice0.textContent = ''; notice0.classList.add('hidden'); }
-    ['#vpnSpeedDown', '#vpnSpeedUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б/с'; });
+    ['#vpnFabSpeedDown', '#vpnFabSpeedUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б/с'; });
     ['#vpnTotalDown', '#vpnTotalUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б'; });
     ['#vpnLoginBox', '#vpnSigninBox', '#vpnAccountBox'].forEach((s) => { const el = $(s); if (el) el.classList.add('hidden'); });
     return;
@@ -10436,8 +10430,8 @@ function renderVpn() {
   }
 
   const tr = st.traffic || {};
-  const sd = $('#vpnSpeedDown'); if (sd) sd.textContent = vpnFmtSpeed(tr.downRate);
-  const su = $('#vpnSpeedUp'); if (su) su.textContent = vpnFmtSpeed(tr.upRate);
+  const sd = $('#vpnFabSpeedDown'); if (sd) sd.textContent = vpnFmtSpeed(tr.downRate);
+  const su = $('#vpnFabSpeedUp'); if (su) su.textContent = vpnFmtSpeed(tr.upRate);
   const td = $('#vpnTotalDown'); if (td) td.textContent = fmtBytes(Math.max(0, Number(tr.down) || 0));
   const tu = $('#vpnTotalUp'); if (tu) tu.textContent = fmtBytes(Math.max(0, Number(tr.up) || 0));
 
@@ -10586,30 +10580,34 @@ function closeVpnPanel() {
   renderVpn();
 }
 
-async function vpnTogglePower() {
+async function vpnTogglePower(desired) {
   const ui = state.vpnUi;
   const st = state.vpn;
-  if (!st || ui.powerBusy || ui.loginBusy || ui.signinBusy) return;
-  if (!st.available) { toast('Ядро Arman VPN не найдено', 'error', 6000); return; }
-  if (!st.enabled) {
-    if (!st.account) {
-      ui.loginError = '';
-      renderVpn();
-      const em = $('#vpnEmail');
-      if (em) { try { em.focus(); } catch {} }
-      toast('Сначала войдите в аккаунт Firefox Account', 'info', 4200);
-      return;
-    }
+  if (!st || ui.powerBusy) return;
+  if (!st.available) {
+    renderVpn();
+    toast('Ядро Arman VPN не найдено', 'error', 5000);
+    return;
+  }
+  const target = typeof desired === 'boolean' ? desired : !st.enabled;
+  if (target && !st.account) {
+    ui.loginError = '';
+    if (!ui.open) openVpnPanel();
+    renderVpn();
+    const em = $('#vpnEmail');
+    if (em) em.focus();
+    toast('Сначала войдите в аккаунт Firefox Account', 'info', 4200);
+    return;
   }
   ui.powerBusy = true;
   renderVpn();
   try {
-    const next = await api.vpn.power(!st.enabled);
+    const next = await api.vpn.power(target);
     if (next) state.vpn = next;
-    toast(!st.enabled ? 'VPN для лаунчера включён' : 'VPN для лаунчера выключен', 'success', 3200);
+    toast(target ? 'VPN включён — трафик лаунчера идёт через Arman VPN' : 'VPN выключен', target ? 'success' : 'info', 3200);
   } catch (e) {
-    toast(e.message || String(e), 'error', 6500);
-    try { const st2 = await api.vpn.state(); if (st2) state.vpn = st2; } catch {}
+    toast('Не удалось переключить VPN: ' + (e.message || e), 'error', 6500);
+    try { state.vpn = await api.vpn.state(); } catch {}
   } finally {
     ui.powerBusy = false;
     renderVpn();
@@ -10739,13 +10737,22 @@ async function vpnLogout() {
 }
 
 function bindVpn() {
-  on('#vpnFab', 'click', () => {
+  on('#vpnFab', 'click', async () => {
+    if (!state.vpn || !state.vpnUi.loaded) await refreshVpnState(false);
+    const st = state.vpn;
+    if (st && st.account && st.account.email) {
+      await vpnTogglePower();
+    } else {
+      openVpnPanel();
+    }
+  });
+  on('#vpnPanelBtn', 'click', () => {
     if (state.vpnUi.open) closeVpnPanel();
     else openVpnPanel();
   });
-  on('#vpnClose', 'click', closeVpnPanel);
-  on('#vpnPowerBtn', 'click', vpnTogglePower);
-  on('#vpnLoginBtn', 'click', vpnSubmitLogin);
+  on('#vpnClose', 'click', () => closeVpnPanel());
+  on('#vpnPowerBtn', 'click', () => vpnTogglePower());
+  on('#vpnLoginBtn', 'click', () => vpnSubmitLogin());
   on('#vpnPassword', 'keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); vpnSubmitLogin(); }
   });
@@ -10753,28 +10760,32 @@ function bindVpn() {
     if (e.key === 'Enter') {
       e.preventDefault();
       const pw = $('#vpnPassword');
-      if (pw && pw.value) vpnSubmitLogin();
-      else if (pw) { try { pw.focus(); } catch {} }
+      if (pw) pw.focus();
     }
   });
-  on('#vpnSigninConfirm', 'click', vpnSubmitSignin);
+  on('#vpnSigninConfirm', 'click', () => vpnSubmitSignin());
   on('#vpnSigninValue', 'keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); vpnSubmitSignin(); }
   });
-  on('#vpnSigninCancel', 'click', vpnCancelSignin);
-  on('#vpnRetryBtn', 'click', vpnRetry);
-  on('#vpnLogoutBtn', 'click', vpnLogout);
+  on('#vpnSigninCancel', 'click', () => vpnCancelSignin());
+  on('#vpnRetryBtn', 'click', () => vpnRetry());
+  on('#vpnLogoutBtn', 'click', () => vpnLogout());
   on('#vpnSiteLink', 'click', () => {
-    try { api.shell.openExternal('https://github.com/armanlife/arman-vpn-client'); } catch {}
+    Promise.resolve(api.shell.openExternal('https://github.com/armanlife/arman-vpn-client')).catch(() => {});
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && state.vpnUi.open) closeVpnPanel();
   });
   api.on('vpn:changed', (s) => {
-    if (s) { state.vpn = s; state.vpnUi.loaded = true; state.vpnUi.loadError = ''; }
+    if (s) {
+      state.vpn = s;
+      state.vpnUi.loaded = true;
+      state.vpnUi.loadError = '';
+    }
     renderVpn();
   });
   renderVpn();
+  refreshVpnState(true);
 }
 
 /* ---------- Старт ---------- */

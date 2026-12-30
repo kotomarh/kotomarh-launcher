@@ -2860,3 +2860,38 @@ html.win-inactive .skin3d-spin { animation-play-state: paused; }
   .vpn-panel { right: 12px; left: 12px; width: auto; bottom: 84px; }
   .vpn-fab { right: 16px; bottom: 16px; }
 }
+
+/* VPN v2: FAB со скоростями под ним, панель выше, компактный переключатель в настройках */
+.vpn-fab { bottom: 86px; }
+.vpn-panel { bottom: 170px; max-height: calc(100vh - 200px); }
+.vpn-panel-btn {
+  position: fixed; right: 92px; bottom: 102px; width: 34px; height: 34px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line-strong); background: #141b25; color: var(--muted);
+  display: flex; align-items: center; justify-content: center; cursor: pointer; z-index: 900;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4); transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+.vpn-panel-btn:hover { color: var(--text); border-color: rgba(var(--accent-rgb), 0.5); transform: scale(1.05); }
+.vpn-panel-btn .ic { width: 16px; height: 16px; }
+.vpn-panel-btn.active { color: var(--accent); border-color: rgba(var(--accent-rgb), 0.55); }
+.vpn-fab-speeds {
+  position: fixed; right: 14px; bottom: 40px; z-index: 895; pointer-events: none;
+  display: flex; align-items: center; gap: 9px; padding: 5px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(12, 18, 27, 0.94); backdrop-filter: blur(8px);
+  font-size: 10.5px; color: var(--muted); white-space: nowrap; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.vpn-fab-speeds b { color: #dbe5f0; font-weight: 700; }
+.vpn-set-card { padding: 13px 14px !important; display: flex; flex-direction: column; gap: 9px; }
+.vpn-set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vpn-set-title { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 700; color: var(--text); }
+.vpn-set-title img { width: 26px; height: 26px; border-radius: 50%; object-fit: contain; background: #0b1119; border: 1px solid var(--line); }
+.vpn-set-card .field-hint { margin: 0; font-size: 11.5px; line-height: 1.45; }
+.vpn-set-foot { margin-top: 0; }
+.vpn-set-foot .btn { width: 100%; justify-content: center; display: inline-flex; align-items: center; gap: 6px; }
+.vpn-set-foot .ic { width: 13px; height: 13px; }
+.vpn-stats.vpn-stats-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 520px) {
+  .vpn-panel { bottom: 148px; max-height: calc(100vh - 170px); }
+  .vpn-fab { right: 16px; bottom: 78px; }
+  .vpn-panel-btn { right: 84px; bottom: 92px; }
+  .vpn-fab-speeds { right: 12px; bottom: 34px; }
+}

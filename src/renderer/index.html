@@ -888,23 +888,18 @@
                 </div>
               </div>
 
-              <div class="card pad" id="proxyCard">
-                <div class="card-head"><h3>VPN / прокси</h3><span class="badge" id="setProxyBadge">выкл</span></div>
-                <div class="ui-row">
-                  <div>
-                    <div class="ui-row-title">Использовать прокси для лаунчера</div>
-                    <div class="field-hint">Через него идут только запросы лаунчера и загрузки Minecraft: каталог модов и сборок, версии игры, моды и ресурсы. Другие программы и системный прокси не затрагиваются.</div>
+              <div class="card pad vpn-set-card" id="vpnSetCard">
+                <div class="vpn-set-row">
+                  <div class="vpn-set-title">
+                    <img src="assets/arman-vpn.png" alt="" draggable="false">
+                    <b>VPN</b>
+                    <span class="badge" id="setVpnBadge">выкл</span>
                   </div>
-                  <label class="switch" title="Использовать прокси"><input type="checkbox" id="setProxyEnabled"><span></span></label>
+                  <label class="switch" title="Включить / выключить VPN"><input type="checkbox" id="setVpnEnabled"><span></span></label>
                 </div>
-                <label class="field" style="margin-top:12px">
-                  <span class="field-label">Адрес прокси (HTTP / SOCKS5)</span>
-                  <input class="input" id="setProxyUrl" type="text" maxlength="300" placeholder="http://127.0.0.1:10810" spellcheck="false" autocomplete="off">
-                  <span class="field-hint">Например, локальный HTTP-прокси Arman VPN: <code>http://127.0.0.1:10810</code> или SOCKS5: <code>socks5://127.0.0.1:1080</code>. Поддерживается и вход по логину/паролю.</span>
-                </label>
-                <div class="row-gap" style="align-items:center">
-                  <button class="btn btn-ghost btn-sm" id="btnProxyTest" type="button"><svg class="ic"><use href="#i-shield"/></svg><span id="btnProxyTestText">Проверить соединение</span></button>
-                  <span class="field-hint" id="proxyTestResult"></span>
+                <div class="field-hint" id="setVpnStatus">Только для лаунчера: каталог, загрузки Minecraft, версии и Java. Другие программы и система не затрагиваются.</div>
+                <div class="row-gap vpn-set-foot">
+                  <button class="btn btn-ghost btn-sm" id="btnVpnOpenPanel" type="button"><svg class="ic"><use href="#i-user"/></svg>Аккаунт и трафик</button>
                 </div>
               </div>
 
@@ -1482,10 +1477,17 @@
   </div>
 
   <!-- Arman VPN: встроенный мини-VPN только для лаунчера -->
-  <button class="vpn-fab" id="vpnFab" type="button" title="Arman VPN — только для лаунчера" aria-label="Открыть Arman VPN">
+  <button class="vpn-fab" id="vpnFab" type="button" title="Arman VPN — только для лаунчера" aria-label="Включить или выключить Arman VPN">
     <img src="assets/arman-vpn.png" alt="Arman VPN" draggable="false">
     <span class="vpn-fab-dot" id="vpnFabDot"></span>
   </button>
+  <button class="vpn-panel-btn" id="vpnPanelBtn" type="button" title="Открыть панель Arman VPN" aria-label="Открыть панель Arman VPN">
+    <svg class="ic"><use href="#i-sliders"/></svg>
+  </button>
+  <div class="vpn-fab-speeds" id="vpnFabSpeeds" title="Скорость VPN сейчас">
+    <span>↓ <b id="vpnFabSpeedDown">0 Б/с</b></span>
+    <span>↑ <b id="vpnFabSpeedUp">0 Б/с</b></span>
+  </div>
   <aside class="vpn-panel" id="vpnPanel" aria-hidden="true" aria-label="Arman VPN">
     <div class="vpn-head">
       <div class="vpn-brand">
@@ -1511,15 +1513,7 @@
     <div class="vpn-error hidden" id="vpnError"></div>
     <div class="vpn-notice hidden" id="vpnNotice"></div>
 
-    <div class="vpn-stats">
-      <div class="vpn-stat">
-        <span class="vpn-stat-label">Скорость ↓</span>
-        <b id="vpnSpeedDown">0 Б/с</b>
-      </div>
-      <div class="vpn-stat">
-        <span class="vpn-stat-label">Скорость ↑</span>
-        <b id="vpnSpeedUp">0 Б/с</b>
-      </div>
+    <div class="vpn-stats vpn-stats-2">
       <div class="vpn-stat">
         <span class="vpn-stat-label">Принято</span>
         <b id="vpnTotalDown">0 Б</b>
