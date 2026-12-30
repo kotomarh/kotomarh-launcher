@@ -101,7 +101,11 @@ function connectProxy(proxy, timeoutMs) {
         resolve(socket);
       }
     };
-    const onError = (err) => finish(new Error(`Прокси ${proxy.host}:${proxy.port} недоступен: ${err.code || err.message}`));
+    const onError = (err) => {
+      const code = err && (err.code || err.message);
+      const hint = code === 'ECONNREFUSED' ? '. Прокси не запущен — включите VPN/прокси (например, Arman VPN) и повторите' : '';
+      finish(new Error(`Прокси ${proxy.host}:${proxy.port} недоступен: ${code}${hint}`));
+    };
     try {
       if (proxy.protocol === 'https') {
         socket = tls.connect({
@@ -630,6 +634,24 @@ async function requestViaProxy(rawUrl, proxy, opts = {}) {
   throw new Error('Слишком много перенаправлений');
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const CONN_RETRY_RE = /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ECONNRESET|ECONNABORTED/i;
+
+async function withConnRetry(fn, attempts) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastErr = e;
+      const msg = String((e && e.message) || e || '');
+      if (i >= attempts - 1 || !CONN_RETRY_RE.test(msg)) throw e;
+      await sleep(400 + i * 400);
+    }
+  }
+  throw lastErr;
+}
+
 async function request(rawUrl, opts = {}) {
   let proxy;
   if (opts.proxyUrl !== undefined) {
@@ -639,8 +661,10 @@ async function request(rawUrl, opts = {}) {
     if (!cfg.enabled) throw new Error('Прокси выключен в настройках');
     proxy = parseProxy(cfg.url);
   }
+  const method = String(opts.method || 'GET').toUpperCase();
+  const attempts = method === 'GET' || method === 'HEAD' ? 3 : 1;
   try {
-    return await requestViaProxy(rawUrl, proxy, opts);
+    return await withConnRetry(() => requestViaProxy(rawUrl, proxy, opts), attempts);
   } catch (e) {
     const msg = String((e && e.message) || e || 'ошибка');
     if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ECONNRESET|ETIMEDOUT|ECONNABORTED/i.test(msg)) {
@@ -661,11 +685,11 @@ async function test(rawProxyUrl) {
     return { ok: false, status: 0, ms: Date.now() - started, error: e.message };
   }
   try {
-    const res = await requestViaProxy(CF_PROBE_URL, proxy, {
+    const res = await withConnRetry(() => requestViaProxy(CF_PROBE_URL, proxy, {
       headers: CF_PROBE_HEADERS,
       timeoutMs: 15000,
       redirect: 'follow',
-    });
+    }), 3);
     let text = '';
     try { text = await res.text(); } catch {}
     const ms = Date.now() - started;
