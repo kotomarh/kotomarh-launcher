@@ -28,7 +28,7 @@ function effectiveVersionType(versionType, versionNumber) {
 }
 // CurseForge: официальный API требует ключ, поэтому используем публичное зеркало api.curse.tools
 // (облако Cloudflare пропускает только запросы с браузерным User-Agent).
-const CF = 'https://api.curse.tools/v1/cf';
+const CF = 'https://api.curse.tools/v1';
 const CF_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 const CF_CLASS = { mod: 6, resourcepack: 12, shader: 6552 };
 const CF_LOADER = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
@@ -109,7 +109,8 @@ async function cfFetch(pathAndQuery) {
   }
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
-    throw new Error(`CurseForge ответил HTTP ${res.status}${txt ? ' — ' + txt.slice(0, 120) : ''}`);
+    const brief = String(txt || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    throw new Error(`CurseForge ответил HTTP ${res.status}${brief ? ' — ' + brief : ''}`);
   }
   return res.json();
 }
