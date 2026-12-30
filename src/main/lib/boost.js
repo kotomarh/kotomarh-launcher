@@ -10,25 +10,21 @@ const mods = require('./mods');
 const catalog = require('./catalog');
 const { readJson, writeJson, ensureDir, nowStamp } = require('./util');
 
-const C2ME = {
-  key: 'c2me',
-  name: 'C2ME',
-  title: 'C2ME (параллельные чанки)',
-  slug: 'c2me',
-  projectId: 'c2me',
-  why: 'Главное: генерация, загрузка и освещение чанков в несколько потоков',
-};
+// Kotomarh Multithread — наш собственный мод многопоточности.
+// Это универсальный Java-агент: лаунчер подключает его через -javaagent и не кладёт в mods/,
+// поэтому он работает на любой версии Minecraft и с любым ядром (vanilla, Fabric, Forge, NeoForge).
+// Агент настраивает рабочие потоки JVM (ForkJoinPool, планировщик виртуальных потоков Java 21+)
+// и приоритеты потоков. Главный тик мира Minecraft остаётся однопоточным — для параллельной
+// генерации чанков нужны отдельные mixin-моды под конкретную версию и маппинги.
+const AGENT_VERSION = '1.0.0';
+const AGENT_JAR = `KotomarhMultithread-${AGENT_VERSION}.jar`;
+const AGENT_DEST = 'kotomarh-multithread.jar';
+const agentJarSrc = path.join(__dirname, '..', 'assets', AGENT_JAR);
 
-// C2ME публикуется отдельными проектами под каждый загрузчик; конкретную версию
-// под текущую сборку подбирает catalog.resolveVersion по загрузчику и версии Minecraft.
-const C2ME_PROJECTS = {
-  Fabric: 'c2me-fabric',
-  NeoForge: 'c2me-neoforge',
-  Forge: 'c2mef',
-};
-
+// Оптимизации, которые лаунчер подбирает сам под загрузчик и версию Minecraft.
+// Только проверенные моды без обязательных внешних зависимостей (кроме указанных в списке).
+// Порядок важен: Sodium идёт раньше Sodium Extra (ему нужен Sodium).
 const RECOMMENDED = [
-  C2ME,
   { key: 'sodium', name: 'Sodium', projectId: 'AANobbMI', slug: 'sodium', title: 'Sodium', why: 'Быстрый рендер: больше FPS и плавности' },
   { key: 'sodium-extra', name: 'Sodium Extra', projectId: 'PtjYWJkn', slug: 'sodium-extra', title: 'Sodium Extra', why: 'Дополнительные настройки графики для Sodium' },
   { key: 'createbetterfps', name: 'Create: Better FPS', projectId: 'lMYIHZNH', slug: 'createbetterfps', title: 'Create: Better FPS', why: 'Оптимизация механизмов Create' },
@@ -38,8 +34,16 @@ const RECOMMENDED = [
   { key: 'immediatelyfast', name: 'ImmediatelyFast', projectId: '5ZwdcRci', slug: 'immediatelyfast', title: 'ImmediatelyFast', why: 'Ускорение отрисовки интерфейсов, текста и сущностей' },
   { key: 'entityculling', name: 'EntityCulling', projectId: 'NNAgCjsB', slug: 'entityculling', title: 'EntityCulling', why: 'Не рисует сущности и тайл-энтити, которые не видны' },
   { key: 'noisium', name: 'Noisium', projectId: 'KuNKN7d2', slug: 'noisium', title: 'Noisium', why: 'Ускорение генерации рельефа и биомов' },
+  { key: 'badoptimizations', name: 'BadOptimizations', projectId: 'g96Z4WVZ', slug: 'badoptimizations', title: 'BadOptimizations', why: 'Мелкие оптимизации клиента и логики без потери качества' },
   // ScalableLux сюда не входит: Sable (часть Create Aeronautics) несовместим с ним в любой версии.
 ];
+
+// Человекочитаемые имена зависимостей для сообщений «Нужна зависимость: …».
+const DEP_NAMES = {
+  AANobbMI: 'Sodium',
+  P7dR8mSH: 'Fabric API',
+  G1ckZuWK: 'CreativeCore',
+};
 
 let applying = false;
 
@@ -52,45 +56,28 @@ function normVer(v) {
   return String(v || '').replace(/[\s+][0-9][0-9A-Za-z.\-]*$/, '').trim();
 }
 
-function c2meProjectFor(loader) {
-  return C2ME_PROJECTS[loader] || '';
-}
-
 function isNoVersionError(message) {
   return /^У мода нет версии/.test(String(message || ''));
 }
 
-function c2meUnsupportedText(info, rawError) {
-  const loader = info && info.loader ? info.loader : '?';
-  const mc = info && info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : 'этой версии';
-  if (!isNoVersionError(rawError) && rawError) return rawError;
-  if (!c2meProjectFor(loader)) {
-    return `C2ME и оптимизации требуют Fabric, NeoForge или Forge — ванильная сборка (${mc}) не поддерживается.`;
-  }
-  if (loader === 'Forge') return `C2ME для Forge есть только для Minecraft 1.20.1 — для ${mc} версии нет.`;
-  if (loader === 'NeoForge') return `C2ME для NeoForge не поддерживает Minecraft ${mc} (есть для 1.21.1 и 1.21.5+).`;
-  if (loader === 'Fabric') return `C2ME для Fabric не поддерживает Minecraft ${mc} (есть для 1.17.1+).`;
-  return `C2ME не поддерживает ${loader} ${mc}.`;
+function optLoaderSupported(loader) {
+  const l = String(loader || '').toLowerCase();
+  return l.includes('fabric') || l.includes('forge');
 }
 
 async function resolveLatestFor(rec, info) {
-  if (rec.key === 'c2me') {
-    const slug = c2meProjectFor(info.loader);
-    if (!slug) return { latest: null, latestError: c2meUnsupportedText(info, '') };
-    try {
-      return { latest: await catalog.resolveVersion(slug, { kind: 'mod' }) };
-    } catch (e) {
-      return { latest: null, latestError: c2meUnsupportedText(info, e.message) };
-    }
-  }
-  if (!c2meProjectFor(info.loader)) {
+  if (!optLoaderSupported(info.loader)) {
     const mc = info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : 'этой версии';
-    return { latest: null, latestError: `Мод не поддерживает ванильную сборку (${mc}) — нужен Fabric, NeoForge или Forge.` };
+    return {
+      latest: null,
+      latestError: `Оптимизации требуют Fabric, NeoForge или Forge — на ванильной сборке (${mc}) работает только наш мод многопотока.`,
+      noVersion: true,
+    };
   }
   try {
     return { latest: await catalog.resolveVersion(rec.projectId) };
   } catch (e) {
-    return { latest: null, latestError: e.message };
+    return { latest: null, latestError: e.message, noVersion: isNoVersionError(e.message) };
   }
 }
 
@@ -98,10 +85,6 @@ function instanceDir() {
   const info = settings.getInstanceInfo();
   if (!info.instanceDir) throw new Error('Не выбрана сборка');
   return info.instanceDir;
-}
-
-function c2meConfigPath() {
-  return path.join(instanceDir(), 'config', 'c2me.toml');
 }
 
 function backupsRoot() {
@@ -119,56 +102,131 @@ function targetThreads() {
   return custom > 0 ? custom : defaultThreads();
 }
 
-function readC2meConfigThreads() {
+// ---------- Наш мод многопотока (Java-агент) ----------
+
+function agentPaths(instDir) {
+  const dir = path.join(instDir, 'kotomarh');
+  return { dir, jar: path.join(dir, AGENT_DEST), config: path.join(dir, 'multithread.json') };
+}
+
+function readAgentState(instDir) {
+  const p = agentPaths(instDir);
+  const cfg = readJson(p.config, null);
+  const configExists = !!(cfg && typeof cfg === 'object' && !Array.isArray(cfg));
+  const jarExists = fs.existsSync(p.jar);
+  const enabled = configExists && jarExists && cfg.enabled === true;
+  return {
+    config: configExists ? cfg : null,
+    configExists,
+    jarExists,
+    enabled,
+    version: configExists ? String(cfg.version || '') : '',
+    threads: configExists ? Number(cfg.threads) || 0 : 0,
+  };
+}
+
+// Вызывается при запуске игры: возвращает параметры -javaagent, если наш мод включён для сборки.
+function agentLaunchOptions(instDir) {
+  if (!instDir) return null;
+  let st;
   try {
-    const txt = fs.readFileSync(c2meConfigPath(), 'utf8');
-    const m = txt.match(/^[ \t]*globalExecutorParallelism[ \t]*=[ \t]*(\d+)/m);
-    return m ? Number(m[1]) : null;
+    st = readAgentState(instDir);
   } catch {
     return null;
   }
+  if (!st.enabled) return null;
+  let threads = st.threads > 0 ? Math.round(st.threads) : defaultThreads();
+  threads = Math.max(1, Math.min(32, threads));
+  return { jarPath: agentPaths(instDir).jar, threads };
 }
 
-function patchC2meConfig(existing, threads) {
-  const header =
-    `# C2ME — параллельная генерация и загрузка чанков (настроено Kotomarh Launcher)\n` +
-    `# Рабочих потоков: ${threads}. Главный тик мира Minecraft по-прежнему идёт в одном потоке.\n`;
-  if (!existing || !existing.trim()) {
-    return header + `globalExecutorParallelism = ${threads}\n`;
+// ---------- Подбор оптимизаций и зависимостей ----------
+
+function depName(projectId) {
+  if (DEP_NAMES[projectId]) return DEP_NAMES[projectId];
+  const rec = RECOMMENDED.find((r) => r.projectId === projectId);
+  return rec ? rec.name : projectId;
+}
+
+function dependencyProblems(latest, state) {
+  const deps = Array.isArray(latest && latest.dependencies) ? latest.dependencies : [];
+  const problems = [];
+  for (const d of deps) {
+    if (!d || !d.project_id) continue;
+    const pid = d.project_id;
+    const type = String(d.dependency_type || '').toLowerCase();
+    if (type === 'required') {
+      const ok = state.installedPids.has(pid) || (state.latestByProject.has(pid) && state.available.get(pid) === true);
+      if (!ok) problems.push(`Нужна зависимость: ${depName(pid)}`);
+    } else if (type === 'incompatible') {
+      if (state.installedPids.has(pid) || state.latestByProject.has(pid)) problems.push(`Несовместим с: ${depName(pid)}`);
+    }
   }
-  const re = /^[ \t]*globalExecutorParallelism[ \t]*=[ \t]*.*$/m;
-  if (re.test(existing)) return existing.replace(re, `globalExecutorParallelism = ${threads}`);
-  const lines = existing.split(/\r?\n/);
-  let i = 0;
-  while (i < lines.length && (/^\s*#/.test(lines[i]) || /^\s*$/.test(lines[i]))) i++;
-  lines.splice(i, 0, `globalExecutorParallelism = ${threads}`);
-  return lines.join('\n');
+  return problems;
 }
 
 function findInstalled(rec, list, projects) {
-  if (rec.key === 'c2me') {
-    const meta = list.find((m) => m.modId === 'c2me');
-    if (!meta) return null;
-    const p = projects.c2me;
-    const fileExists = p && p.fileName && fs.existsSync(path.join(mods.modsDir(), p.fileName));
-    return {
-      versionNumber: fileExists ? p.versionNumber : normVer(meta.version),
-      versionId: fileExists ? p.versionId : 'cf-installed',
-      fileName: meta.fileName,
-      metaVersion: meta.version,
-    };
-  }
   const p = projects[rec.projectId];
   if (!p || !p.fileName) return null;
   if (!fs.existsSync(path.join(mods.modsDir(), p.fileName))) return null;
   return { versionNumber: p.versionNumber, versionId: p.versionId, fileName: p.fileName };
 }
 
-function sameAsLatest(rec, installed, latest) {
+function sameAsLatest(installed, latest) {
   if (!installed || !latest) return false;
-  if (rec.key === 'c2me') return normVer(installed.versionNumber) === normVer(latest.versionNumber);
   if (installed.versionId && latest.versionId && installed.versionId === latest.versionId) return true;
-  return installed.versionNumber === latest.versionNumber;
+  return normVer(installed.versionNumber) === normVer(latest.versionNumber);
+}
+
+async function resolveCandidates(info, projects, list) {
+  const resolved = [];
+  for (const rec of RECOMMENDED) {
+    const installed = findInstalled(rec, list, projects);
+    const r = await resolveLatestFor(rec, info);
+    resolved.push({
+      rec,
+      installed,
+      latest: r.latest || null,
+      latestError: r.latestError || '',
+      noVersion: !r.latest && !!r.noVersion,
+    });
+  }
+  const latestByProject = new Map();
+  for (const c of resolved) {
+    if (c.latest) latestByProject.set(c.rec.projectId, c.latest);
+  }
+  // Установленные проекты берём из состояния каталога целиком: зависимости вроде Fabric API
+  // или CreativeCore не входят в наш список рекомендаций, но могут быть уже установлены.
+  const installedPids = new Set();
+  for (const [pid, p] of Object.entries(projects || {})) {
+    if (p && p.fileName && fs.existsSync(path.join(mods.modsDir(), p.fileName))) installedPids.add(pid);
+  }
+  const available = new Map();
+  const depReason = new Map();
+  for (const c of resolved) available.set(c.rec.projectId, !!c.latest);
+  // Сходимся до неподвижной точки: если у мода нет обязательной зависимости (или она сама
+  // недоступна для этой сборки), мод тоже считается недоступным и пропускается.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const c of resolved) {
+      if (!c.latest || available.get(c.rec.projectId) !== true) continue;
+      const problems = dependencyProblems(c.latest, { latestByProject, available, installedPids });
+      if (problems.length) {
+        available.set(c.rec.projectId, false);
+        depReason.set(c.rec.projectId, problems[0]);
+        changed = true;
+      }
+    }
+  }
+  return resolved.map((c) => {
+    const ok = !!c.latest && available.get(c.rec.projectId) === true;
+    return {
+      ...c,
+      available: ok,
+      unavailableReason: ok ? '' : c.latest ? depReason.get(c.rec.projectId) || '' : c.latestError,
+    };
+  });
 }
 
 function listBackups() {
@@ -184,15 +242,18 @@ function listBackups() {
   for (const name of dirs) {
     const m = readJson(path.join(root, name, 'manifest.json'), null);
     if (!m) continue;
+    const agentAdded = !!(m.agent && m.agent.added && m.agent.ok !== false);
+    const agentUpdated = !!(m.agent && m.agent.updated && m.agent.ok !== false);
     out.push({
       id: name,
       createdAt: m.createdAt,
       createdLabel: m.createdLabel || name.replace('boost-', ''),
       threads: m.threads,
-      added: (m.added || []).map((a) => a.title || a.fileName),
-      updated: (m.replaced || []).map((a) => a.title || a.newFile || a.oldFile),
+      added: [...(agentAdded ? ['Kotomarh Multithread'] : []), ...(m.added || []).map((a) => a.title || a.fileName)],
+      updated: [...(agentUpdated ? ['Kotomarh Multithread'] : []), ...(m.replaced || []).map((a) => a.title || a.newFile || a.oldFile)],
       errors: m.errors || [],
       rolledBackAt: m.rolledBackAt || null,
+      agent: m.agent || null,
     });
   }
   return out;
@@ -202,62 +263,82 @@ async function boostStatus() {
   const info = settings.getInstanceInfo();
   const projects = await catalog.identifyInstalled().catch(() => catalog.loadState().projects);
   const list = mods.listMods();
-  const c2meMeta = list.find((m) => m.modId === 'c2me');
+  const candidates = await resolveCandidates(info, projects, list);
+  const agentState = readAgentState(info.instanceDir);
   const threads = targetThreads();
-  const configThreads = readC2meConfigThreads();
-  const items = [];
-  let installedCount = 0;
-  let c2meAvailable = false;
-  let c2meUnavailableReason = '';
-  for (const rec of RECOMMENDED) {
-    const installed = findInstalled(rec, list, projects);
-    const resolved = await resolveLatestFor(rec, info);
-    const latest = resolved.latest;
-    const latestError = resolved.latestError || '';
-    const available = !!latest || !!installed;
-    if (rec.key === 'c2me') {
-      c2meAvailable = available;
-      if (!available) c2meUnavailableReason = latestError || c2meUnsupportedText(info, '');
-    }
-    let state = 'missing';
+  let jarSize = 0;
+  try { jarSize = fs.statSync(agentJarSrc).size; } catch {}
+
+  const ownInstalled = agentState.configExists && agentState.jarExists;
+  const ownItem = {
+    key: 'kotomarh-multithread',
+    kind: 'multithread',
+    isOwn: true,
+    name: 'Kotomarh Multithread',
+    title: 'Kotomarh Multithread (наш мод)',
+    slug: 'kotomarh-multithread',
+    projectId: 'kotomarh-multithread',
+    why: 'Наш мод: рабочие потоки JVM и приоритеты потоков — для любой версии Minecraft и любого ядра',
+    available: true,
+    installed: ownInstalled ? { version: String(agentState.config.version || AGENT_VERSION), fileName: AGENT_DEST } : null,
+    latest: { version: AGENT_VERSION, fileName: AGENT_DEST, size: jarSize, type: 'release' },
+    latestError: '',
+    unavailableReason: '',
+    state: ownInstalled ? ((String(agentState.config.version || '') === AGENT_VERSION && agentState.config.enabled === true) ? 'installed' : 'update') : 'missing',
+  };
+
+  const items = [ownItem];
+  for (const c of candidates) {
+    const { rec, installed, latest } = c;
+    let state;
     if (installed) {
-      installedCount++;
-      state = latest ? (sameAsLatest(rec, installed, latest) ? 'installed' : 'update') : 'installed';
+      state = c.available ? (sameAsLatest(installed, latest) ? 'installed' : 'update') : 'installed';
+    } else {
+      state = c.available ? 'missing' : 'unavailable';
     }
     items.push({
       key: rec.key,
+      kind: 'optimization',
       name: rec.name,
       title: rec.title,
       slug: rec.slug,
       projectId: rec.projectId,
       why: rec.why,
-      available,
+      available: c.available,
       installed: installed ? { version: installed.versionNumber, fileName: installed.fileName } : null,
-      latest: latest ? { version: latest.versionNumber, fileName: latest.fileName, size: latest.size, type: latest.versionType || 'release' } : null,
-      latestError,
+      latest: c.available && latest ? { version: latest.versionNumber, fileName: latest.fileName, size: latest.size, type: latest.versionType || 'release' } : null,
+      latestError: c.latest ? '' : c.latestError,
+      unavailableReason: c.unavailableReason,
       state,
     });
   }
-  const total = items.filter((it) => it.available).length;
+
+  const total = items.filter((it) => it.available || it.installed).length;
+  const installedCount = items.filter((it) => it.installed).length;
+  const unavailableCount = items.filter((it) => !it.available && !it.installed).length;
   const cpus = os.cpus();
   const cpuModel = (cpus[0]?.model || 'Процессор').replace(/\s+/g, ' ').trim();
-  const enabled = !!c2meMeta && configThreads !== null && !!c2meMeta.enabled;
-  const c2meProject = c2meProjectFor(info.loader);
   return {
-    enabled,
-    c2meInstalled: !!c2meMeta,
-    c2meEnabled: !!c2meMeta && c2meMeta.enabled,
-    c2meAvailable,
-    c2meUnavailableReason: c2meAvailable ? '' : c2meUnavailableReason,
-    canApply: c2meAvailable,
-    c2meTarget: { loader: info.loader || '?', mcVersion: info.mcVersion || '?', project: c2meProject },
-    configThreads,
+    enabled: agentState.enabled,
+    agent: {
+      installed: ownInstalled,
+      enabled: agentState.enabled,
+      version: agentState.version || '',
+      threads: agentState.threads || 0,
+      jarExists: agentState.jarExists,
+      configExists: agentState.configExists,
+      path: 'kotomarh/' + AGENT_DEST,
+      sourceVersion: AGENT_VERSION,
+    },
     threads,
     cpu: { model: cpuModel, logical: cpus.length, physical: Math.max(1, Math.round(cpus.length / 2)) },
     items,
     installedCount,
     total,
-    unavailableCount: items.length - total,
+    unavailableCount,
+    target: { loader: info.loader || '?', mcVersion: info.mcVersion || '?' },
+    canApply: true,
+    legacyC2me: list.some((m) => m.modId === 'c2me'),
     backups: listBackups(),
   };
 }
@@ -267,55 +348,53 @@ async function applyBoost() {
   applying = true;
   try {
     const instDir = instanceDir();
+    if (!fs.existsSync(agentJarSrc)) throw new Error('В составе лаунчера нет файла мода многопотока — переустановите лаунчер.');
     const info = settings.getInstanceInfo();
     const projects = await catalog.identifyInstalled(true).catch(() => catalog.loadState().projects);
     const list = mods.listMods();
     const threads = targetThreads();
 
-    emitProgress({ stage: 'start', text: 'Подбор версий под сборку…', percent: 0 });
+    emitProgress({ stage: 'start', text: 'Подбор оптимизаций под сборку…', percent: 0 });
 
-    // Сначала подбираем версии под текущий загрузчик и версию Minecraft.
-    // Бэкап и c2me.toml не создаём, если C2ME для этой сборки недоступен.
+    const candidates = await resolveCandidates(info, projects, list);
     const planned = [];
     const skipped = [];
     const unavailable = [];
     const errors = [];
     const preRows = [];
-    let c2meBlocked = '';
-    for (const rec of RECOMMENDED) {
-      const resolved = await resolveLatestFor(rec, info);
-      if (!resolved.latest) {
-        if (rec.key === 'c2me') {
-          c2meBlocked = resolved.latestError || c2meUnsupportedText(info, '');
-          break;
-        }
-        if (isNoVersionError(resolved.latestError)) {
-          unavailable.push({ projectId: rec.projectId, key: rec.key, title: rec.title, reason: resolved.latestError });
+    for (const c of candidates) {
+      const rec = c.rec;
+      if (!c.available) {
+        if (c.latest) {
+          unavailable.push({ projectId: rec.projectId, key: rec.key, title: rec.title, reason: c.unavailableReason });
+          preRows.push({ stage: 'item', key: rec.key, status: 'skip', text: `${rec.name}: ${c.unavailableReason} — пропущено` });
+        } else if (c.noVersion) {
+          unavailable.push({ projectId: rec.projectId, key: rec.key, title: rec.title, reason: c.latestError });
           preRows.push({ stage: 'item', key: rec.key, status: 'skip', text: `${rec.name}: нет версии для этой сборки — пропущено` });
         } else {
-          errors.push(`${rec.name}: ${resolved.latestError}`);
-          preRows.push({ stage: 'item', key: rec.key, status: 'error', text: `${rec.name}: ${resolved.latestError}` });
+          errors.push(`${rec.name}: ${c.latestError}`);
+          preRows.push({ stage: 'item', key: rec.key, status: 'error', text: `${rec.name}: ${c.latestError}` });
         }
         continue;
       }
-      const installed = findInstalled(rec, list, projects);
-      if (installed && sameAsLatest(rec, installed, resolved.latest)) {
-        skipped.push({ projectId: rec.projectId, title: rec.title, versionNumber: installed.versionNumber });
-        preRows.push({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${installed.versionNumber} — уже установлен`, skip: true });
+      if (c.installed && sameAsLatest(c.installed, c.latest)) {
+        skipped.push({ projectId: rec.projectId, title: rec.title, versionNumber: c.installed.versionNumber });
+        preRows.push({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${c.installed.versionNumber} — уже установлен`, skip: true });
         continue;
       }
-      planned.push({ rec, latest: resolved.latest, installed });
+      planned.push({ rec, latest: c.latest, installed: c.installed });
     }
-    if (c2meBlocked) throw new Error(c2meBlocked);
 
     const stamp = nowStamp();
-    const backupId = `boost-${stamp}`;
+    let backupId = `boost-${stamp}`;
+    // Если два применения попали в одну секунду — не перезаписываем предыдущий бэкап
+    for (let n = 2; fs.existsSync(path.join(backupsRoot(), backupId)); n++) backupId = `boost-${stamp}-${n}`;
     const backupDir = path.join(backupsRoot(), backupId);
     const manifest = {
       id: backupId,
       type: 'boost',
       createdAt: Date.now(),
-      createdLabel: stamp.replace('_', ' ').replace(/-/g, (m, i) => m),
+      createdLabel: stamp.replace('_', ' '),
       threads,
       added: [],
       replaced: [],
@@ -323,6 +402,7 @@ async function applyBoost() {
       unavailable,
       errors,
       config: null,
+      agent: null,
     };
     ensureDir(backupDir);
     // Сразу сохраняем манифест, чтобы даже при сбое можно было откатиться
@@ -342,7 +422,7 @@ async function applyBoost() {
         key: rec.key,
         status: 'working',
         text: `${isUpdate ? 'Обновление' : 'Установка'}: ${rec.name} ${latest.versionNumber}`,
-        percent: Math.round(((idx - 1) / Math.max(1, planned.length)) * 90),
+        percent: Math.round(((idx - 1) / Math.max(1, planned.length)) * 85),
       });
       try {
         const oldFile = isUpdate ? installed.fileName : '';
@@ -370,7 +450,7 @@ async function applyBoost() {
           });
         }
         saveManifest();
-        emitProgress({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${latest.versionNumber} — готово`, percent: Math.round((idx / Math.max(1, planned.length)) * 90) });
+        emitProgress({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${latest.versionNumber} — готово`, percent: Math.round((idx / Math.max(1, planned.length)) * 85) });
       } catch (e) {
         manifest.errors.push(`${rec.name}: ${e.message}`);
         saveManifest();
@@ -378,35 +458,77 @@ async function applyBoost() {
       }
     }
 
-    // c2me.toml настраиваем только если C2ME действительно есть в сборке после установки
-    const c2meNow = mods.listMods().some((m) => m.modId === 'c2me');
-    if (c2meNow) {
-      emitProgress({ stage: 'config', text: 'Настройка c2me.toml под процессор…', percent: 94 });
-      const cfgPath = c2meConfigPath();
-      ensureDir(path.dirname(cfgPath));
-      const existed = fs.existsSync(cfgPath);
-      const oldContent = existed ? await fsp.readFile(cfgPath, 'utf8') : '';
-      if (existed) await fsp.writeFile(path.join(backupDir, 'c2me.toml'), oldContent, 'utf8');
-      const newContent = patchC2meConfig(oldContent, threads);
-      await fsp.writeFile(cfgPath, newContent, 'utf8');
-      manifest.config = { file: 'config/c2me.toml', existed, threads };
+    // Наш мод многопотока: всегда доступен и ставится для любой сборки.
+    emitProgress({ stage: 'config', text: 'Установка Kotomarh Multithread…', percent: 92 });
+    const ap = agentPaths(instDir);
+    let agentOk = false;
+    try {
+      const prev = readAgentState(instDir);
+      const agentBakDir = path.join(backupDir, 'agent');
+      if (prev.configExists || prev.jarExists) ensureDir(agentBakDir);
+      if (prev.configExists) await fsp.copyFile(ap.config, path.join(agentBakDir, 'multithread.json'));
+      if (prev.jarExists) await fsp.copyFile(ap.jar, path.join(agentBakDir, AGENT_DEST));
+      manifest.agent = {
+        version: AGENT_VERSION,
+        threads,
+        added: !prev.configExists,
+        updated: !!prev.configExists,
+        jarRel: 'kotomarh/' + AGENT_DEST,
+        configRel: 'kotomarh/multithread.json',
+        prevConfigExists: !!prev.configExists,
+        prevJarExists: !!prev.jarExists,
+        prevVersion: prev.config ? String(prev.config.version || '') : '',
+        prevThreads: prev.config ? Number(prev.config.threads) || 0 : 0,
+        prevEnabled: !!(prev.config && prev.config.enabled === true),
+        ok: false,
+      };
+      ensureDir(ap.dir);
+      await fsp.copyFile(agentJarSrc, ap.jar);
+      const now = Date.now();
+      const cfg = {
+        enabled: true,
+        threads,
+        version: AGENT_VERSION,
+        jar: AGENT_DEST,
+        installedAt: prev.config && prev.config.installedAt ? prev.config.installedAt : now,
+        updatedAt: now,
+      };
+      await fsp.writeFile(ap.config, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+      manifest.agent.ok = true;
+      agentOk = true;
       saveManifest();
+      emitProgress({
+        stage: 'item',
+        key: 'kotomarh-multithread',
+        status: 'ok',
+        text: `Kotomarh Multithread ${AGENT_VERSION} — ${manifest.agent.updated ? 'обновлён' : 'установлен'} · ${threads} потоков`,
+        percent: 98,
+      });
+    } catch (e) {
+      manifest.errors.push(`Kotomarh Multithread: ${e.message}`);
+      saveManifest();
+      emitProgress({ stage: 'item', key: 'kotomarh-multithread', status: 'error', text: `Kotomarh Multithread: ${e.message}` });
     }
 
-    const configThreads = c2meNow ? readC2meConfigThreads() : null;
-    emitProgress({ stage: 'done', text: c2meNow ? 'Многопоток включён' : 'Готово', percent: 100 });
+    emitProgress({ stage: 'done', text: 'Многопоток включён', percent: 100 });
     bus.emit('mods:changed');
     return {
       ok: true,
       backupId,
       threads,
+      agent: {
+        ok: agentOk,
+        added: !!(agentOk && manifest.agent && manifest.agent.added),
+        updated: !!(agentOk && manifest.agent && manifest.agent.updated),
+        version: AGENT_VERSION,
+        threads,
+        path: 'kotomarh/' + AGENT_DEST,
+      },
       added: manifest.added,
       updated: manifest.replaced,
       skipped: manifest.skipped,
       unavailable: manifest.unavailable,
       errors: manifest.errors,
-      configThreads,
-      c2meInstalled: c2meNow,
     };
   } finally {
     applying = false;
@@ -461,14 +583,39 @@ async function rollbackBoost(backupId) {
       fileName: r.oldFile, source: r.source || 'modrinth',
     };
   }
+  // Совместимость со старыми бэкапами времён C2ME: возвращаем c2me.toml как было.
   if (manifest.config) {
     const cfgPath = path.join(instDir, 'config', 'c2me.toml');
     const bakCfg = path.join(backupDir, 'c2me.toml');
     if (manifest.config.existed && fs.existsSync(bakCfg)) {
+      ensureDir(path.dirname(cfgPath));
       await fsp.writeFile(cfgPath, await fsp.readFile(bakCfg));
     } else if (!manifest.config.existed && fs.existsSync(cfgPath)) {
       await fsp.unlink(cfgPath).catch(() => {});
     }
+  }
+  let agentRestored = false;
+  if (manifest.agent) {
+    const ap = agentPaths(instDir);
+    const agentBakDir = path.join(backupDir, 'agent');
+    const bakCfg = path.join(agentBakDir, 'multithread.json');
+    const bakJar = path.join(agentBakDir, AGENT_DEST);
+    if (manifest.agent.prevConfigExists && fs.existsSync(bakCfg)) {
+      ensureDir(ap.dir);
+      await fsp.copyFile(bakCfg, ap.config);
+    } else if (!manifest.agent.prevConfigExists && fs.existsSync(ap.config)) {
+      await fsp.unlink(ap.config).catch(() => {});
+    }
+    if (manifest.agent.prevJarExists && fs.existsSync(bakJar)) {
+      ensureDir(ap.dir);
+      await fsp.copyFile(bakJar, ap.jar);
+    } else if (!manifest.agent.prevJarExists && fs.existsSync(ap.jar)) {
+      await fsp.unlink(ap.jar).catch(() => {});
+    }
+    try {
+      if (fs.existsSync(ap.dir) && fs.readdirSync(ap.dir).length === 0) fs.rmdirSync(ap.dir);
+    } catch {}
+    agentRestored = true;
   }
   manifest.rolledBackAt = Date.now();
   writeJson(path.join(backupDir, 'manifest.json'), manifest);
@@ -480,6 +627,7 @@ async function rollbackBoost(backupId) {
     backupId: id,
     removed: (manifest.added || []).map((a) => a.title || a.fileName),
     restored: (manifest.replaced || []).map((a) => a.title || a.oldFile),
+    agentRestored,
   };
 }
 
@@ -681,14 +829,17 @@ async function rollbackFpsPreset(backupId) {
 
 module.exports = {
   RECOMMENDED,
-  C2ME,
+  AGENT_VERSION,
+  AGENT_JAR,
   boostStatus,
   applyBoost,
   rollbackBoost,
   listBackups,
   defaultThreads,
   targetThreads,
-  c2meConfigPath,
+  agentPaths,
+  readAgentState,
+  agentLaunchOptions,
   readFpsStatus,
   applyFpsPreset,
   rollbackFpsPreset,

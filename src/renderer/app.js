@@ -1781,31 +1781,22 @@ function renderHomeBoost() {
   const sub = $('#statBoostSub');
   const b = state.boost;
   if (!b) {
-    text.textContent = 'C2ME распараллеливает генерацию, загрузку и освещение чанков. Один клик — нужные моды скачаются и настроятся сами.';
+    text.textContent = 'Kotomarh Multithread настраивает рабочие потоки JVM для любой версии, а нужные оптимизации лаунчер подбирает сам. Один клик — и всё готово.';
     return;
   }
-  if (b.canApply === false && !b.enabled) {
-    badge.textContent = 'Недоступно';
-    badge.className = 'badge';
-    text.textContent = b.c2meUnavailableReason || 'Для этой сборки нет подходящей версии C2ME.';
-    stat.textContent = 'Недоступно';
-    sub.textContent = 'нужен Fabric, NeoForge или Forge';
-    dot.classList.add('hidden');
-    return;
-  }
+  const missing = Math.max(0, b.total - b.installedCount);
   if (b.enabled) {
     badge.textContent = `Включён · ${b.threads} потоков`;
     badge.className = 'badge ok';
-    text.textContent = `Многопоток включён: C2ME обрабатывает чанки в ${b.threads} рабочих потоков (в c2me.toml записано ${b.configThreads}), оптимизации на месте — ${b.installedCount} из ${b.total}.`;
+    text.textContent = `Многопоток включён: Kotomarh Multithread на ${b.threads} рабочих потоков JVM, оптимизации на месте — ${b.installedCount} из ${b.total}.`;
     stat.textContent = 'Включён';
-    sub.textContent = `C2ME · ${b.threads} потоков · ${b.installedCount}/${b.total} модов`;
+    sub.textContent = `Kotomarh Multithread · ${b.threads} потоков · ${b.installedCount}/${b.total}`;
   } else {
-    const missing = b.total - b.installedCount;
     badge.textContent = missing ? `Не настроен · не хватает ${missing}` : 'Не включён';
     badge.className = 'badge warn';
-    text.textContent = b.c2meInstalled && b.configThreads !== null
-      ? `C2ME установлен (записан ${b.configThreads} поток), но сейчас выключен или не хватает оптимизаций. Нажмите «Включить», чтобы всё проверить и включить.`
-      : `C2ME распараллеливает генерацию, загрузку и освещение чанков. Не хватает ${missing} из ${b.total} компонентов — один клик, и лаунчер всё скачает и настроит под ваш процессор.`;
+    text.textContent = b.agent && b.agent.installed
+      ? 'Kotomarh Multithread установлен, но сейчас выключен или не хватает оптимизаций. Нажмите «Включить», чтобы всё проверить и включить.'
+      : `Kotomarh Multithread настраивает рабочие потоки JVM, а оптимизации лаунчер подберёт сам. Не хватает ${missing} из ${b.total} компонентов — один клик, и всё готово.`;
     stat.textContent = 'Выкл';
     sub.textContent = missing ? `не хватает ${missing} из ${b.total} компонентов` : 'нажмите, чтобы включить';
   }
@@ -2013,7 +2004,7 @@ function renderSettings() {
     if (document.activeElement !== bt) bt.value = has ? want : '0';
   }
   const bth = $('#setBoostThreadsHint');
-  if (bth) bth.textContent = `Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора (у вас ${logical} логических потоков → ${autoThreads}).`;
+  if (bth) bth.textContent = `Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора (у вас ${logical} логических потоков → ${autoThreads}). Настройка применяется к Kotomarh Multithread.`;
 
   renderUpdatesUi();
   renderOpenCodeUi();
@@ -2491,7 +2482,7 @@ function applyDynamicTexts() {
   }
   const bd = $('#boostDesc');
   if (bd) {
-    bd.textContent = `C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам подберёт версии C2ME и оптимизаций ${c.ok ? 'под ' + short : 'под вашу сборку'} и настроит конфиг под ваш процессор.`;
+    bd.textContent = `Kotomarh Multithread — наш универсальный мод многопотока: настраивает рабочие потоки JVM для любой версии Minecraft и любого ядра. Оптимизации лаунчер подберёт сам ${c.ok ? 'под ' + short : 'под вашу сборку'} и пропустит то, чего для неё нет.`;
   }
   // Стартовые подписи каталогов, пока результаты ещё не загружены
   const ctx = { mc: c.mc, loader: c.loaderKey };
@@ -3099,18 +3090,21 @@ function compHtml(item) {
   let cls = '';
   let badge = '';
   let right = '';
-  if (item.state === 'installed') {
-    cls = 'ok';
-    right = `<div class="comp-ver" title="${esc(item.installed?.fileName || '')}">${esc(item.installed?.version || '')}</div>`;
-    badge = '<span class="badge ok">Установлен</span>';
-  } else if (item.state === 'update') {
+  const reason = item.unavailableReason || item.latestError || '';
+  const own = item.isOwn ? '<span class="badge cyan">Наш мод</span>' : '';
+  if (item.installed && item.state === 'update') {
     cls = 'update';
-    right = `<div class="comp-ver" title="Установлено: ${esc(item.installed?.version || '')}">→ ${esc(item.latest?.version || '')}</div>`;
+    right = `<div class="comp-ver" title="Установлено: ${esc(item.installed.version || '')}">→ ${esc(item.latest?.version || '')}</div>`;
     badge = '<span class="badge warn">Обновить</span>';
-  } else if (item.latestError) {
+  } else if (item.installed) {
+    cls = 'ok';
+    right = `<div class="comp-ver" title="${esc(item.installed.fileName || '')}">${esc(item.installed.version || '')}</div>`;
+    badge = '<span class="badge ok">Установлен</span>';
+  } else if (!item.available || item.state === 'unavailable') {
     cls = 'error';
-    right = `<div class="comp-ver" title="${esc(item.latestError)}">—</div>`;
-    badge = `<span class="badge err" title="${esc(item.latestError)}">Нет версии</span>`;
+    const noVer = /^У мода нет версии/.test(reason);
+    right = `<div class="comp-ver" title="${esc(reason)}">—</div>`;
+    badge = `<span class="badge err" title="${esc(reason)}">${noVer ? 'Нет версии' : 'Недоступно'}</span>`;
   } else {
     right = `<div class="comp-ver">${esc(item.latest?.version || '')}</div>`;
     badge = '<span class="badge cyan">Будет установлен</span>';
@@ -3118,7 +3112,7 @@ function compHtml(item) {
   return `<div class="comp" data-comp="${esc(item.key)}">
     <span class="comp-dot ${cls}"></span>
     <div class="comp-info"><b>${esc(item.title)}</b><span>${esc(item.why)}</span></div>
-    <div class="comp-right">${right}${badge}</div>
+    <div class="comp-right">${own}${right}${badge}</div>
   </div>`;
 }
 
@@ -3144,9 +3138,8 @@ function setBoostButtons() {
     applyBtn.disabled = true;
     applyBtn.innerHTML = `<span class="spinner dark"></span><span>Настраиваю…</span>`;
   } else {
-    const blocked = !!(st && st.canApply === false);
-    applyBtn.disabled = blocked;
-    const label = blocked ? 'Недоступно для этой сборки' : (st && st.enabled ? 'Проверить и обновить' : 'Включить многопоток');
+    applyBtn.disabled = false;
+    const label = st && st.enabled ? 'Проверить и обновить' : 'Включить многопоток';
     applyBtn.innerHTML = `${icon('zap', 'ic fill')}<span id="btnBoostApplyText">${esc(label)}</span>`;
   }
   const roll = $('#btnBoostRollback');
@@ -3165,36 +3158,35 @@ function renderBoost() {
   const st = state.boost;
   if (!st) return;
   const manual = !!(state.info && state.info.settings.boostThreads);
-  const blocked = st.canApply === false;
   const cores = st.cpu.physical && st.cpu.physical * 2 === st.cpu.logical ? ` (${st.cpu.physical} ядер / ${st.cpu.logical} потоков)` : ` (${st.cpu.logical} потоков)`;
-  const threadsText = blocked
-    ? 'C2ME для этой сборки недоступен'
-    : `C2ME получит <b>${st.threads} рабочих потоков</b>${manual ? ' (выбрано вручную)' : ' (авто: половина потоков CPU)'}`;
+  const threadsText = `Kotomarh Multithread получит <b>${st.threads} рабочих потоков</b>${manual ? ' (выбрано вручную)' : ' (авто: половина потоков CPU)'}`;
   $('#boostCpu').innerHTML = `${icon('cpu')}<span><b>${esc(st.cpu.model)}</b>${cores} → ${threadsText}</span>`;
   const un = $('#boostUnavailable');
   if (un) {
-    if (blocked) {
+    if (st.legacyC2me) {
       un.classList.remove('hidden');
-      un.innerHTML = `${icon('info')}<span><b>Многопоточный движок недоступен для этой сборки.</b> ${esc(st.c2meUnavailableReason || '')}</span>`;
+      un.classList.add('info');
+      un.innerHTML = `${icon('info')}<span><b>В сборке остался старый C2ME.</b> Он больше не входит в «Многопоток»: наш мод заменяет его и работает для любой версии. C2ME можно удалить на вкладке «Моды».</span>`;
     } else {
       un.classList.add('hidden');
+      un.classList.remove('info');
       un.innerHTML = '';
     }
   }
   $('#boostRing').classList.toggle('on', !!st.enabled);
-  $('#boostRingState').textContent = st.enabled ? 'Вкл' : st.c2meInstalled && st.configThreads !== null ? 'Пауза' : 'Выкл';
-  $('#boostTitle').textContent = st.enabled ? `Многопоток включён · ${st.threads} потоков` : 'Многопоточный движок чанков';
-  const target = st.c2meTarget && st.c2meTarget.loader && st.c2meTarget.loader !== '?'
-    ? ` · ${st.c2meTarget.loader}${st.c2meTarget.mcVersion && st.c2meTarget.mcVersion !== '?' ? ' ' + st.c2meTarget.mcVersion : ''}`
+  $('#boostRingState').textContent = st.enabled ? 'Вкл' : 'Выкл';
+  $('#boostTitle').textContent = st.enabled ? `Многопоток включён · ${st.threads} потоков` : 'Kotomarh Multithread';
+  const target = st.target && st.target.loader && st.target.loader !== '?'
+    ? ` · ${st.target.loader}${st.target.mcVersion && st.target.mcVersion !== '?' ? ' ' + st.target.mcVersion : ''}`
     : '';
   $('#boostInstalledLabel').textContent = st.total
-    ? `Установлено ${st.installedCount} из ${st.total}${target}${st.unavailableCount ? ` · недоступно: ${st.unavailableCount}` : ''}`
+    ? `Установлено ${st.installedCount} из ${st.total}${target}${st.unavailableCount ? ` · пропущено для сборки: ${st.unavailableCount}` : ''}`
     : 'Для этой сборки нет подходящих компонентов';
   $('#boostComponents').innerHTML = st.items.map(compHtml).join('');
   const backups = st.backups || [];
   $('#boostBackups').innerHTML = backups.length
     ? backups.map(backupHtml).join('')
-    : '<div class="muted" style="padding:6px 2px">Пока нет бэкапов многопотока. Перед первым применением лаунчер сам сохранит заменяемые файлы и c2me.toml в папку launcher-backups.</div>';
+    : '<div class="muted" style="padding:6px 2px">Пока нет бэкапов многопотока. Перед первым применением лаунчер сам сохранит заменяемые файлы и настройки нашего мода в папку launcher-backups.</div>';
   setBoostButtons();
   renderHomeBoost();
 }
@@ -3247,7 +3239,7 @@ function handleBoostProgress(p) {
     listEl.innerHTML = '';
     setPct(p.percent);
   } else if (p.stage === 'config') {
-    $('#boostProgressTitle').textContent = p.text || 'Настройка c2me.toml…';
+    $('#boostProgressTitle').textContent = p.text || 'Установка Kotomarh Multithread…';
     setPct(p.percent);
   } else if (p.stage === 'done') {
     setPct(100);
@@ -3270,7 +3262,6 @@ function handleBoostProgress(p) {
 
 async function applyBoost() {
   if (state.boostApplying || state.boostRollingBack) return;
-  if (state.boost && state.boost.canApply === false) return;
   state.boostApplying = true;
   setBoostButtons();
   bpRows.clear();
@@ -3282,19 +3273,19 @@ async function applyBoost() {
   try {
     const r = await api.boost.apply();
     const parts = [];
+    if (r.agent && r.agent.ok) parts.push(r.agent.updated ? 'мод многопотока обновлён' : 'мод многопотока включён');
     if (r.added.length) parts.push(`установлено ${r.added.length}`);
     if (r.updated.length) parts.push(`обновлено ${r.updated.length}`);
     if (r.skipped.length) parts.push(`уже были ${r.skipped.length}`);
     if (r.unavailable && r.unavailable.length) parts.push(`недоступно ${r.unavailable.length}`);
     if (r.errors.length) parts.push(`ошибок ${r.errors.length}`);
-    const cfgPart = r.configThreads !== null && r.configThreads !== undefined ? ` · c2me.toml → ${r.configThreads} потоков` : ' · c2me.toml не изменён';
-    $('#boostProgressTitle').textContent = `Готово: ${parts.join(', ') || 'без изменений'}${cfgPart}`;
+    $('#boostProgressTitle').textContent = `Готово: ${parts.join(', ') || 'без изменений'}`;
     $('#boostProgressFill').style.width = '100%';
     $('#boostProgressPercent').textContent = '100%';
     if (r.errors.length) toast(`Многопоток настроен, но не всё гладко:\n${r.errors.join('\n')}`, 'warn', 8000);
-    else if (r.configThreads === null || r.configThreads === undefined) toast('Моды установлены, но C2ME не установлен — c2me.toml не изменён', 'warn', 7000);
-    else if (r.added.length || r.updated.length) toast(`Многопоток включён: ${r.configThreads} рабочих потоков C2ME`, 'success', 4600);
-    else toast('Всё уже было установлено — c2me.toml обновлён', 'success', 3600);
+    else if (r.unavailable && r.unavailable.length) toast(`Многопоток включён: Kotomarh Multithread · ${r.threads} потоков. Недоступно для этой сборки: ${r.unavailable.length} — пропущено.`, 'success', 5200);
+    else if ((r.agent && (r.agent.added || r.agent.updated)) || r.added.length || r.updated.length) toast(`Многопоток включён: Kotomarh Multithread · ${r.threads} потоков`, 'success', 4600);
+    else toast(`Всё уже установлено — Kotomarh Multithread на ${r.threads} потоков`, 'success', 3600);
   } catch (e) {
     $('#boostProgressTitle').textContent = 'Не удалось настроить многопоток';
     toast(e.message, 'error', 8000);
@@ -3309,7 +3300,7 @@ async function doRollback(id) {
   if (state.boostRollingBack || state.boostApplying) return;
   const okRollback = await uiConfirm({
     title: 'Откатить изменения многопотока?',
-    text: 'Добавленные моды будут удалены, заменённые — восстановлены, c2me.toml вернётся как было.',
+    text: 'Наш мод многопотока будет выключен, добавленные оптимизации удалены, заменённые — восстановлены.',
     note: 'Настройки игры и мира не затрагиваются.',
     confirmText: 'Откатить',
     icon: 'refresh',
@@ -3326,6 +3317,7 @@ async function doRollback(id) {
   try {
     const r = await api.boost.rollback(id);
     const parts = [];
+    if (r.agentRestored) parts.push('наш мод возвращён как было');
     if (r.removed.length) parts.push(`удалено: ${r.removed.length}`);
     if (r.restored.length) parts.push(`восстановлено: ${r.restored.length}`);
     $('#boostProgressTitle').textContent = `Откат выполнен${parts.length ? ' · ' + parts.join(', ') : ''}`;
@@ -5131,7 +5123,7 @@ function perfVerdict(s) {
     if (gpu >= 92 && (!perfIsNum(cpu) || cpu < 82)) {
       parts.push(`<b>Упор в видеокарту:</b> GPU на пике ${perfPct(gpu)} (в среднем ${perfPct(gpuAvg)}). Сборка упирается в графику — помогут более лёгкие шейдеры или снижение настроек.`);
     } else if (perfIsNum(cpu) && cpu >= 90 && gpuAvg < 85) {
-      parts.push(`<b>Упор в процессор:</b> CPU на пике ${perfPct(cpu)} (в среднем ${perfPct(cpuAvg)}), а GPU в среднем ${perfPct(gpuAvg)}. Узкое место — главный поток игры и моды; помогут оптимизации и C2ME.`);
+      parts.push(`<b>Упор в процессор:</b> CPU на пике ${perfPct(cpu)} (в среднем ${perfPct(cpuAvg)}), а GPU в среднем ${perfPct(gpuAvg)}. Узкое место — главный поток игры и моды; помогут оптимизации и наш мод многопотока.`);
     } else if (perfIsNum(cpu) && cpuAvg >= 70 && gpuAvg >= 70) {
       parts.push(`<b>Обе нагрузки высокие:</b> CPU в среднем ${perfPct(cpuAvg)} (пик ${perfPct(cpu)}), GPU в среднем ${perfPct(gpuAvg)} (пик ${perfPct(gpu)}). Запас небольшой.`);
     } else if (perfIsNum(cpu) && cpuAvg < 55 && gpuAvg < 55) {

@@ -226,8 +226,8 @@
 
         <div class="home-grid">
           <div class="card pad">
-            <div class="card-head"><h3>Многопоточные чанки</h3><span class="badge" id="homeBoostBadge">Проверка…</span></div>
-            <p class="muted" id="homeBoostText">C2ME распараллеливает генерацию, загрузку и освещение чанков. Один клик — нужные моды скачаются и настроятся сами.</p>
+            <div class="card-head"><h3>Многопоток и оптимизация</h3><span class="badge" id="homeBoostBadge">Проверка…</span></div>
+            <p class="muted" id="homeBoostText">Kotomarh Multithread настраивает рабочие потоки JVM для любой версии, а нужные оптимизации лаунчер подбирает сам. Один клик — и всё готово.</p>
             <div class="row-gap">
               <button class="btn btn-accent-soft" id="btnHomeBoost"><svg class="ic"><use href="#i-zap"/></svg>Настроить многопоток</button>
               <button class="btn btn-ghost" id="btnHomeAi"><svg class="ic"><use href="#i-sparkles"/></svg>Спросить ИИ</button>
@@ -516,9 +516,9 @@
         <div class="hero card boost-hero">
           <div class="hero-glow"></div>
           <div class="boost-info">
-            <div class="eyebrow">Многопоточность</div>
-            <h2 class="hero-title" id="boostTitle">Многопоточный движок чанков</h2>
-            <p class="hero-sub" id="boostDesc">C2ME параллельно генерирует, загружает и освещает чанки. Вместе с оптимизациями это убирает «провалы» при полёте и исследовании мира. Лаунчер сам подберёт версии C2ME и оптимизаций под ваш загрузчик и версию Minecraft и настроит конфиг под процессор.</p>
+            <div class="eyebrow">Многопоток и оптимизация</div>
+            <h2 class="hero-title" id="boostTitle">Kotomarh Multithread</h2>
+            <p class="hero-sub" id="boostDesc">Kotomarh Multithread — наш собственный мод: Java-агент настраивает рабочие потоки JVM и их приоритеты, поэтому подходит для любой версии Minecraft и любого ядра, включая ваниль. А оптимизации лаунчер подберёт сам под вашу сборку и пропустит те, которых для неё нет.</p>
             <div class="boost-cpu" id="boostCpu"><svg class="ic"><use href="#i-cpu"/></svg><span>Определение процессора…</span></div>
             <div class="boost-unavailable hidden" id="boostUnavailable"></div>
             <div class="hero-actions">
@@ -563,13 +563,13 @@
         </div>
 
         <div class="card pad">
-          <div class="card-head"><h3>Резервные копии</h3><span class="muted">Откат вернёт моды и c2me.toml как было</span></div>
+          <div class="card-head"><h3>Резервные копии</h3><span class="muted">Откат выключит наш мод и вернёт моды как было</span></div>
           <div id="boostBackups"></div>
         </div>
 
         <div class="note">
           <svg class="ic"><use href="#i-info"/></svg>
-          <span>Честно: тик мира Minecraft всё равно идёт в одном главном потоке — это предел движка без его переписывания. C2ME распараллеливает генерацию, загрузку и освещение чанков, а остальные моды ускоряют рендер, логику и снижают потребление памяти.</span>
+          <span>Честно: главный тик мира Minecraft остаётся однопоточным — это предел движка. Наш мод работает на уровне JVM: потоки ForkJoinPool, планировщик виртуальных потоков Java 21+ и приоритеты потоков. Параллельная генерация чанков вроде C2ME требует отдельных модов под конкретную версию и маппинги, поэтому в набор «Многопотока» она не входит. Оптимизации (рендер, логика, память, сеть) лаунчер подбирает автоматически; если для сборки версии нет — мод просто пропускается.</span>
         </div>
       </section>
 
@@ -815,7 +815,7 @@
               <div class="card pad">
                 <div class="card-head"><h3>Многопоток</h3></div>
                 <label class="field">
-                  <span class="field-label">Рабочих потоков C2ME</span>
+                  <span class="field-label">Рабочих потоков Kotomarh Multithread</span>
                   <select id="setBoostThreads" class="select wide">
                     <option value="0">Авто (рекомендуется)</option>
                   </select>

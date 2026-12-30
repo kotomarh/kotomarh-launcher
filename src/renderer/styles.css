@@ -720,6 +720,12 @@ button { -webkit-app-region: no-drag; }
 .boost-unavailable.hidden { display: none; }
 .boost-unavailable .ic { flex: 0 0 auto; margin-top: 2px; color: #fca5a5; }
 .boost-unavailable b { color: #fff; }
+.boost-unavailable.info {
+  background: rgba(251, 191, 36, 0.08);
+  border-color: rgba(251, 191, 36, 0.26);
+  color: #fde9b8;
+}
+.boost-unavailable.info .ic { color: #fcd34d; }
 
 .boost-ring {
   position: relative;

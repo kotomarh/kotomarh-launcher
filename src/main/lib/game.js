@@ -10,6 +10,7 @@ const { app } = require('electron');
 const bus = require('./bus');
 const settings = require('./settings');
 const auth = require('./auth');
+const boost = require('./boost');
 const { readJson, ensureDir, downloadToFile, nowStamp, hashFileSync, sleep } = require('./util');
 
 // Сколько окон Minecraft можно держать открытыми одновременно.
@@ -416,6 +417,17 @@ async function prepareLaunch({ onProgress, quickPlayMultiplayer, versionId } = {
   }
   if (logConfig && vj.logging?.client?.argument) {
     jvmArgs.push(substitute(vj.logging.client.argument, { ...vars, path: logConfig }));
+  }
+
+  // Наш мод многопотока Kotomarh Multithread — универсальный Java-агент.
+  // Подключается только если он включён для этой сборки; в mods/ его не кладём.
+  const agentOpts = boost.agentLaunchOptions(info.instanceDir);
+  if (agentOpts) {
+    jvmArgs.push(
+      `-javaagent:${agentOpts.jarPath}`,
+      `-Dkotomarh.multithread.threads=${agentOpts.threads}`,
+      `-Dkotomarh.multithread.logDir=${info.instanceDir}`
+    );
   }
 
   const gameArgs = [];
