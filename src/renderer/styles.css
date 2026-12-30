@@ -2739,67 +2739,25 @@ html.win-inactive .skin3d-spin { animation-play-state: paused; }
 }
 
 /* ===== Arman VPN (встроенный, только для лаунчера) ===== */
-.vpn-fab-wrap {
-  position: fixed; right: 24px; bottom: 34px; z-index: 900;
-  display: flex; flex-direction: column; align-items: center; gap: 10px;
-  pointer-events: none;
-}
-.vpn-fab {
-  --vpn-ring-rgb: var(--accent-rgb);
-  position: relative; width: 60px; height: 60px; border-radius: 50%; padding: 0;
-  display: flex; align-items: center; justify-content: center;
-  background:
-    radial-gradient(circle at 35% 30%, rgba(var(--accent-rgb), 0.2), transparent 58%),
-    radial-gradient(circle at 40% 32%, rgba(var(--hero-a), 1), rgba(var(--hero-b), 1) 74%);
-  border: 1px solid rgba(var(--accent-rgb), 0.34);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  cursor: pointer; pointer-events: auto;
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-}
-.vpn-fab::before, .vpn-fab::after,
-.vpn-fab-rings::before, .vpn-fab-rings::after {
-  content: ""; position: absolute; border-radius: 50%; pointer-events: none;
-  transition: border-color 0.2s ease;
-}
-.vpn-fab::before { inset: -8px; border: 1px solid rgba(var(--vpn-ring-rgb), 0.34); }
-.vpn-fab::after { inset: -17px; border: 1px solid rgba(var(--vpn-ring-rgb), 0.19); }
-.vpn-fab-rings { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
-.vpn-fab-rings::before { inset: -27px; border: 1px solid rgba(var(--vpn-ring-rgb), 0.11); }
-.vpn-fab-rings::after { inset: -38px; border: 1px solid rgba(var(--vpn-ring-rgb), 0.055); }
-.vpn-fab:hover { transform: translateY(-2px) scale(1.04); border-color: rgba(var(--accent-rgb), 0.6); }
-.vpn-fab:active { transform: scale(0.97); }
-.vpn-fab img { position: relative; z-index: 1; width: 40px; height: 40px; border-radius: 50%; object-fit: contain; pointer-events: none; user-select: none; }
-.vpn-fab.on {
-  --vpn-ring-rgb: var(--accent-2-rgb);
-  border-color: rgba(var(--accent-2-rgb), 0.72);
-  box-shadow: 0 0 0 4px rgba(var(--accent-2-rgb), 0.12), 0 12px 32px rgba(0, 0, 0, 0.5);
-}
-.vpn-fab.on::before { animation: vpn-ring-pulse 2.8s ease-out infinite; }
-.vpn-fab.busy { --vpn-ring-rgb: 251, 191, 36; border-color: rgba(251, 191, 36, 0.65); }
-.vpn-fab.error { --vpn-ring-rgb: 248, 113, 113; border-color: rgba(248, 113, 113, 0.7); }
-@keyframes vpn-ring-pulse {
-  0% { transform: scale(0.96); opacity: 0.9; }
-  70% { transform: scale(1.12); opacity: 0.25; }
-  100% { transform: scale(1.12); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .vpn-fab.on::before { animation: none; }
-}
-
+/* Панель VPN встроена в карточку настроек: раскрывается на месте и скроллится вместе со страницей */
 .vpn-panel {
-  position: fixed; right: 22px; bottom: 94px; z-index: 1150;
-  width: 364px; max-width: calc(100vw - 44px); max-height: calc(100vh - 126px); overflow-y: auto;
-  padding: 16px; border-radius: 20px; color: var(--text);
+  position: relative; width: 100%; margin-top: 2px; padding: 14px;
+  border-radius: 14px; color: var(--text);
   background:
     radial-gradient(520px 240px at 100% 0%, rgba(var(--accent-rgb), 0.12), transparent 65%),
     linear-gradient(180deg, rgba(var(--hero-a), 0.98) 0%, rgba(var(--hero-b), 0.98) 100%);
   border: 1px solid var(--line-strong);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  opacity: 0; pointer-events: none; transform: translateY(12px) scale(0.98); transform-origin: bottom right;
-  transition: opacity 0.18s ease, transform 0.18s ease;
-  scrollbar-width: thin;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  display: none;
 }
-.vpn-panel.open { opacity: 1; pointer-events: auto; transform: none; }
+.vpn-panel.open { display: block; animation: vpn-panel-in 0.22s ease; }
+@keyframes vpn-panel-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vpn-panel.open { animation: none; }
+}
 .vpn-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .vpn-brand { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .vpn-brand img { width: 34px; height: 34px; border-radius: 50%; object-fit: contain; flex-shrink: 0; }
@@ -2883,29 +2841,8 @@ html.win-inactive .skin3d-spin { animation-play-state: paused; }
 .vpn-link { background: transparent; border: none; padding: 0; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; text-align: left; }
 .vpn-link:hover { text-decoration: underline; }
 .vpn-disclaimer { margin: 0; font-size: 10.5px; line-height: 1.5; color: var(--muted-2); }
-@media (max-width: 520px) {
-  .vpn-panel { right: 12px; left: 12px; width: auto; bottom: 140px; max-height: calc(100vh - 165px); }
-  .vpn-fab-wrap { right: 16px; bottom: 28px; }
-}
 
-/* VPN v2: круглая кнопка с кольцами и статусом, панель выше, компактный переключатель в настройках */
-.vpn-panel { bottom: 150px; max-height: calc(100vh - 180px); }
-.vpn-fab-status {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 999px;
-  border: 1px solid var(--line); background: rgba(var(--side-rgb), 0.94); backdrop-filter: blur(8px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  font-size: 10.5px; line-height: 1.35; color: var(--muted); white-space: nowrap;
-  transition: border-color 0.18s ease, color 0.18s ease;
-}
-.vpn-fab-status b { font-weight: 700; color: var(--text); }
-.vpn-fab-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-2); flex-shrink: 0; transition: background 0.18s ease, box-shadow 0.18s ease; }
-.vpn-fab-status.on { border-color: rgba(var(--accent-2-rgb), 0.5); }
-.vpn-fab-status.on b { color: var(--accent-2); }
-.vpn-fab-status.on .vpn-fab-status-dot { background: var(--accent-2); box-shadow: 0 0 8px rgba(var(--accent-2-rgb), 0.85); }
-.vpn-fab-status.busy { border-color: rgba(251, 191, 36, 0.5); }
-.vpn-fab-status.busy .vpn-fab-status-dot { background: #fbbf24; box-shadow: 0 0 8px rgba(251, 191, 36, 0.8); }
-.vpn-fab-status.error { border-color: rgba(248, 113, 113, 0.5); }
-.vpn-fab-status.error .vpn-fab-status-dot { background: var(--danger); }
+/* VPN: компактная карточка в настройках */
 .vpn-set-card { padding: 13px 14px !important; display: flex; flex-direction: column; gap: 9px; }
 .vpn-set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .vpn-set-title { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 700; color: var(--text); }
@@ -2917,6 +2854,5 @@ html.win-inactive .skin3d-spin { animation-play-state: paused; }
 .vpn-set-foot { margin-top: 0; }
 .vpn-set-foot .btn { width: 100%; justify-content: center; display: inline-flex; align-items: center; gap: 6px; }
 .vpn-set-foot .ic { width: 13px; height: 13px; }
-@media (max-width: 520px) {
-  .vpn-panel { bottom: 140px; max-height: calc(100vh - 165px); }
-}
+
+#btnVpnOpenPanel.active { border-color: rgba(var(--accent-rgb), 0.55); color: var(--accent); background: rgba(var(--accent-rgb), 0.1); }

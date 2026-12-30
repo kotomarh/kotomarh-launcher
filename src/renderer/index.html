@@ -905,6 +905,103 @@
                 <div class="row-gap vpn-set-foot">
                   <button class="btn btn-ghost btn-sm" id="btnVpnOpenPanel" type="button"><svg class="ic"><use href="#i-user"/></svg>Аккаунт и трафик</button>
                 </div>
+
+              <aside class="vpn-panel" id="vpnPanel" aria-hidden="true" aria-label="Arman VPN">
+                <div class="vpn-head">
+                  <div class="vpn-brand">
+                    <img src="assets/arman-vpn.png" alt="" draggable="false">
+                    <div>
+                      <b>Arman VPN</b>
+                      <span class="vpn-head-sub">мини-VPN только для лаунчера</span>
+                    </div>
+                  </div>
+                  <button class="vpn-close" id="vpnClose" type="button" aria-label="Закрыть">×</button>
+                </div>
+            
+                <div class="vpn-status-card">
+                  <span class="vpn-dot" id="vpnStatusDot"></span>
+                  <div class="vpn-status-main">
+                    <b id="vpnStatusText">Выключено</b>
+                    <span id="vpnStatusSub">Нажмите, чтобы войти и включить VPN</span>
+                  </div>
+                  <button class="vpn-power" id="vpnPowerBtn" type="button" title="Включить VPN" aria-label="Включить VPN">
+                    <svg class="ic"><use href="#i-power"/></svg>
+                  </button>
+                </div>
+                <div class="vpn-error hidden" id="vpnError"></div>
+                <div class="vpn-notice hidden" id="vpnNotice"></div>
+            
+                <div class="vpn-stats">
+                  <div class="vpn-stat">
+                    <span class="vpn-stat-label">Скорость ↓</span>
+                    <b id="vpnSpeedDown">0 Б/с</b>
+                  </div>
+                  <div class="vpn-stat">
+                    <span class="vpn-stat-label">Скорость ↑</span>
+                    <b id="vpnSpeedUp">0 Б/с</b>
+                  </div>
+                  <div class="vpn-stat">
+                    <span class="vpn-stat-label">Принято</span>
+                    <b id="vpnTotalDown">0 Б</b>
+                  </div>
+                  <div class="vpn-stat">
+                    <span class="vpn-stat-label">Отправлено</span>
+                    <b id="vpnTotalUp">0 Б</b>
+                  </div>
+                </div>
+            
+                <div class="vpn-login" id="vpnLoginBox">
+                  <div class="vpn-section-title">Вход в Firefox Account</div>
+                  <label class="field">
+                    <span class="field-label">Email</span>
+                    <input class="input" id="vpnEmail" type="email" autocomplete="username" placeholder="name@example.com" spellcheck="false">
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Пароль</span>
+                    <input class="input" id="vpnPassword" type="password" autocomplete="current-password" placeholder="Пароль от Firefox Account">
+                  </label>
+                  <div class="vpn-error hidden" id="vpnLoginError"></div>
+                  <button class="btn btn-primary vpn-wide" id="vpnLoginBtn" type="button">
+                    <svg class="ic"><use href="#i-log-in"/></svg><span id="vpnLoginBtnText">Войти</span>
+                  </button>
+                  <div class="field-hint">Используйте аккаунт Firefox Accounts (тот же, что в Arman VPN). Аккаунты Google/Apple без пароля не поддерживаются — войдите через email и пароль Firefox.</div>
+                </div>
+            
+                <div class="vpn-signin hidden" id="vpnSigninBox">
+                  <div class="vpn-section-title" id="vpnSigninTitle">Подтверждение входа</div>
+                  <div class="vpn-signin-msg" id="vpnSigninMsg"></div>
+                  <div class="vpn-captcha hidden" id="vpnCaptchaWrap"><img id="vpnCaptcha" alt="CAPTCHA"></div>
+                  <input class="input hidden" id="vpnSigninValue" type="text" autocomplete="one-time-code" spellcheck="false">
+                  <div class="vpn-error hidden" id="vpnSigninError"></div>
+                  <div class="vpn-signin-actions">
+                    <button class="btn btn-primary" id="vpnSigninConfirm" type="button">Подтвердить</button>
+                    <button class="btn btn-ghost" id="vpnSigninCancel" type="button">Отмена</button>
+                  </div>
+                </div>
+            
+                <div class="vpn-account hidden" id="vpnAccountBox">
+                  <div class="vpn-account-card">
+                    <div class="vpn-account-avatar">F</div>
+                    <div class="vpn-account-info">
+                      <b id="vpnAccEmail">—</b>
+                      <span id="vpnAccSub">Firefox Account</span>
+                    </div>
+                  </div>
+                  <div class="vpn-usage hidden" id="vpnUsage">
+                    <div class="vpn-usage-row"><span>Использовано трафика</span><b id="vpnUsageText">0%</b></div>
+                    <div class="vpn-usage-bar"><div class="vpn-usage-fill" id="vpnUsageFill"></div></div>
+                  </div>
+                  <div class="vpn-account-actions">
+                    <button class="btn btn-ghost btn-sm" id="vpnRetryBtn" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Переподключить</button>
+                    <button class="btn btn-ghost btn-sm vpn-danger" id="vpnLogoutBtn" type="button"><svg class="ic"><use href="#i-log-out"/></svg>Выйти</button>
+                  </div>
+                </div>
+            
+                <div class="vpn-foot">
+                  <button class="vpn-link" id="vpnSiteLink" type="button">Arman VPN — открытый исходный код ↗</button>
+                  <p class="vpn-disclaimer">VPN работает <b>только внутри этого лаунчера</b> (каталог модов и сборок, загрузки Minecraft, версии и Java) и <b>не распространяется</b> на другие программы и систему. Системный прокси и сеть Windows не изменяются.</p>
+                </div>
+              </aside>
               </div>
 
               <div class="card pad">
@@ -1480,113 +1577,7 @@
     </div>
   </div>
 
-  <!-- Arman VPN: встроенный мини-VPN только для лаунчера -->
-  <div class="vpn-fab-wrap">
-    <button class="vpn-fab" id="vpnFab" type="button" title="Arman VPN — только для лаунчера" aria-label="Включить или выключить Arman VPN">
-      <span class="vpn-fab-rings" aria-hidden="true"></span>
-      <img src="assets/arman-vpn.png" alt="Arman VPN" draggable="false">
-    </button>
-    <div class="vpn-fab-status off" id="vpnFabStatus" aria-live="polite">
-      <span class="vpn-fab-status-dot"></span>
-      <b id="vpnFabStatusText">Не подключён</b>
-    </div>
-  </div>
-  <aside class="vpn-panel" id="vpnPanel" aria-hidden="true" aria-label="Arman VPN">
-    <div class="vpn-head">
-      <div class="vpn-brand">
-        <img src="assets/arman-vpn.png" alt="" draggable="false">
-        <div>
-          <b>Arman VPN</b>
-          <span class="vpn-head-sub">мини-VPN только для лаунчера</span>
-        </div>
-      </div>
-      <button class="vpn-close" id="vpnClose" type="button" aria-label="Закрыть">×</button>
-    </div>
 
-    <div class="vpn-status-card">
-      <span class="vpn-dot" id="vpnStatusDot"></span>
-      <div class="vpn-status-main">
-        <b id="vpnStatusText">Выключено</b>
-        <span id="vpnStatusSub">Нажмите, чтобы войти и включить VPN</span>
-      </div>
-      <button class="vpn-power" id="vpnPowerBtn" type="button" title="Включить VPN" aria-label="Включить VPN">
-        <svg class="ic"><use href="#i-power"/></svg>
-      </button>
-    </div>
-    <div class="vpn-error hidden" id="vpnError"></div>
-    <div class="vpn-notice hidden" id="vpnNotice"></div>
-
-    <div class="vpn-stats">
-      <div class="vpn-stat">
-        <span class="vpn-stat-label">Скорость ↓</span>
-        <b id="vpnSpeedDown">0 Б/с</b>
-      </div>
-      <div class="vpn-stat">
-        <span class="vpn-stat-label">Скорость ↑</span>
-        <b id="vpnSpeedUp">0 Б/с</b>
-      </div>
-      <div class="vpn-stat">
-        <span class="vpn-stat-label">Принято</span>
-        <b id="vpnTotalDown">0 Б</b>
-      </div>
-      <div class="vpn-stat">
-        <span class="vpn-stat-label">Отправлено</span>
-        <b id="vpnTotalUp">0 Б</b>
-      </div>
-    </div>
-
-    <div class="vpn-login" id="vpnLoginBox">
-      <div class="vpn-section-title">Вход в Firefox Account</div>
-      <label class="field">
-        <span class="field-label">Email</span>
-        <input class="input" id="vpnEmail" type="email" autocomplete="username" placeholder="name@example.com" spellcheck="false">
-      </label>
-      <label class="field">
-        <span class="field-label">Пароль</span>
-        <input class="input" id="vpnPassword" type="password" autocomplete="current-password" placeholder="Пароль от Firefox Account">
-      </label>
-      <div class="vpn-error hidden" id="vpnLoginError"></div>
-      <button class="btn btn-primary vpn-wide" id="vpnLoginBtn" type="button">
-        <svg class="ic"><use href="#i-log-in"/></svg><span id="vpnLoginBtnText">Войти</span>
-      </button>
-      <div class="field-hint">Используйте аккаунт Firefox Accounts (тот же, что в Arman VPN). Аккаунты Google/Apple без пароля не поддерживаются — войдите через email и пароль Firefox.</div>
-    </div>
-
-    <div class="vpn-signin hidden" id="vpnSigninBox">
-      <div class="vpn-section-title" id="vpnSigninTitle">Подтверждение входа</div>
-      <div class="vpn-signin-msg" id="vpnSigninMsg"></div>
-      <div class="vpn-captcha hidden" id="vpnCaptchaWrap"><img id="vpnCaptcha" alt="CAPTCHA"></div>
-      <input class="input hidden" id="vpnSigninValue" type="text" autocomplete="one-time-code" spellcheck="false">
-      <div class="vpn-error hidden" id="vpnSigninError"></div>
-      <div class="vpn-signin-actions">
-        <button class="btn btn-primary" id="vpnSigninConfirm" type="button">Подтвердить</button>
-        <button class="btn btn-ghost" id="vpnSigninCancel" type="button">Отмена</button>
-      </div>
-    </div>
-
-    <div class="vpn-account hidden" id="vpnAccountBox">
-      <div class="vpn-account-card">
-        <div class="vpn-account-avatar">F</div>
-        <div class="vpn-account-info">
-          <b id="vpnAccEmail">—</b>
-          <span id="vpnAccSub">Firefox Account</span>
-        </div>
-      </div>
-      <div class="vpn-usage hidden" id="vpnUsage">
-        <div class="vpn-usage-row"><span>Использовано трафика</span><b id="vpnUsageText">0%</b></div>
-        <div class="vpn-usage-bar"><div class="vpn-usage-fill" id="vpnUsageFill"></div></div>
-      </div>
-      <div class="vpn-account-actions">
-        <button class="btn btn-ghost btn-sm" id="vpnRetryBtn" type="button"><svg class="ic"><use href="#i-refresh"/></svg>Переподключить</button>
-        <button class="btn btn-ghost btn-sm vpn-danger" id="vpnLogoutBtn" type="button"><svg class="ic"><use href="#i-log-out"/></svg>Выйти</button>
-      </div>
-    </div>
-
-    <div class="vpn-foot">
-      <button class="vpn-link" id="vpnSiteLink" type="button">Arman VPN — открытый исходный код ↗</button>
-      <p class="vpn-disclaimer">VPN работает <b>только внутри этого лаунчера</b> (каталог модов и сборок, загрузки Minecraft, версии и Java) и <b>не распространяется</b> на другие программы и систему. Системный прокси и сеть Windows не изменяются.</p>
-    </div>
-  </aside>
 
   <!-- Уведомления о сообщениях (правый нижний угол) -->
   <div id="socialNotifs" aria-live="polite"></div>
