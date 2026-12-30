@@ -9531,7 +9531,7 @@ function groupWorldHtml(g, w) {
     syncHtml = `<div class="gw-sync"><div class="gw-sync-text">${icon('check')}<span>Мир и моды синхронизированы</span></div></div>`;
   }
 
-  const mods = (w.modsAdded || []).map((m) => `<span class="gw-mod-chip added" title="${esc(m.fileName || '')} — добавил ${esc(m.addedByNick || 'участник')}"><span class="gw-mod-name">${esc(m.title || m.fileName)}</span>${w.isMine ? `<button type="button" class="gw-mod-x" data-gw-unmod="${esc(m.fileName || '')}" data-gw-unmod-title="${esc(m.title || m.fileName || '')}" title="Удалить мод из мира">×</button>` : ''}</span>`).join('');
+  const mods = (w.modsAdded || []).map((m) => `<span class="gw-mod-chip added" title="${esc(m.fileName || '')} — добавил ${esc(m.addedByNick || 'участник')}"><span class="gw-mod-name">${esc(m.title || m.fileName)}</span>${w.isMine ? `<button type="button" class="gw-mod-x" data-gw-unmod="${esc(m.fileName || '')}" data-gw-unmod-title="${esc(m.title || m.fileName || '')}" title="Удалить этот мод из мира" aria-label="Удалить мод ${esc(m.title || m.fileName || '')}">${icon('trash')}</button>` : ''}</span>`).join('');
 
   let localText;
   if (srvActive) {
@@ -9597,7 +9597,12 @@ function openGroupWorldMenu(x, y, gid, wid) {
     items.push('<button type="button" data-wm-action="start-nocheats">Запустить сервер без читов</button>');
   }
   if (!w.isMine) items.push(`<button type="button" data-wm-action="sync">${w.local ? 'Обновить мир и моды' : 'Скачать мир и моды'}</button>`);
-  items.push(`<button type="button" data-wm-action="mod" ${w.isMine ? '' : 'disabled'}>${w.isMine ? 'Моды мира (добавить / удалить)' : 'Добавить мод (только владелец)'}</button>`);
+  if (w.isMine) {
+    items.push('<button type="button" data-wm-action="mod">Добавить мод в мир</button>');
+    items.push('<button type="button" data-wm-action="mod-remove">Удалить мод из мира (по одному)</button>');
+  } else {
+    items.push('<button type="button" data-wm-action="mod" disabled>Добавить мод (только владелец)</button>');
+  }
   menu.innerHTML = items.join('');
   state.groups.menuWorld = { gid, wid };
   menu.classList.remove('hidden');
@@ -9647,7 +9652,9 @@ async function runGroupWorldAction(gid, wid, action, card) {
     }
     await loadGroups(true);
   } else if (action === 'mod') {
-    openGroupModModal(gid, wid);
+    openGroupModModal(gid, wid, 'search');
+  } else if (action === 'mod-remove') {
+    openGroupModModal(gid, wid, 'list');
   } else if (action === 'menu' && card) {
     const r = card.getBoundingClientRect();
     openGroupWorldMenu(r.right - 200, r.bottom + 4, gid, wid);
@@ -9754,7 +9761,7 @@ async function openGroupShareModal() {
   }
 }
 
-function openGroupModModal(gid, wid) {
+function openGroupModModal(gid, wid, focusMode) {
   const d = groupsData();
   const g = d && (d.groups || []).find((x) => x.id === gid);
   const w = g && (g.worlds || []).find((x) => x.id === wid);
@@ -9784,7 +9791,16 @@ function openGroupModModal(gid, wid) {
   if (box) box.innerHTML = '<div class="gm-empty">Введите название мода и нажмите «Найти» — или посмотрите популярные моды для этой сборки.</div>';
   openGroupModal('groupModModal');
   refreshGroupMods();
-  setTimeout(() => { try { if (q) q.focus(); } catch {} }, 60);
+  setTimeout(() => {
+    if (focusMode === 'list') {
+      try {
+        const cur = document.querySelector('#groupModModal .gm-current');
+        if (cur) cur.scrollIntoView({ block: 'nearest' });
+      } catch {}
+      return;
+    }
+    try { if (q) q.focus(); } catch {}
+  }, 60);
   searchGroupMods();
 }
 
@@ -9813,7 +9829,7 @@ function renderGroupModsList() {
     const sub = [x.added && x.addedByNick ? `добавил ${x.addedByNick}` : '', Number(x.size) ? fmtBytes(x.size) : ''].filter(Boolean).join(' · ');
     return `<div class="gm-row">
       <div class="gm-info"><div class="gm-title" title="${esc(x.title || x.fileName)}">${esc(x.title || x.fileName)}</div><div class="gm-sub" title="${esc(x.fileName)}">${esc(sub || x.fileName)}</div></div>
-      <button class="btn btn-ghost btn-sm gm-remove" data-gm-remove="${esc(x.fileName)}" data-gm-remove-title="${esc(x.title || x.fileName)}" ${m.removing ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Удаляю…' : 'Удалить'}</button>
+      <button class="btn btn-ghost btn-sm gm-remove" data-gm-remove="${esc(x.fileName)}" data-gm-remove-title="${esc(x.title || x.fileName)}" title="Удалить этот мод из мира" ${m.removing ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Удаляю…' : 'Удалить'}</button>
     </div>`;
   }).join('');
 }
