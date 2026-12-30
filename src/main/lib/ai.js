@@ -4,7 +4,6 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const os = require('os');
-const crypto = require('crypto');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const AdmZip = require('adm-zip');
@@ -435,17 +434,21 @@ async function send(text) {
   }
   const h = loadHistory();
   const inst = instanceDir();
+  const st0 = loadAiState();
   let isNewSession = h.messages.length === 0 || !settings.getSettings().aiSessionId;
-  let sessionId = settings.getSettings().aiSessionId;
+  let sessionId = settings.getSettings().aiSessionId || '';
   // Старые сессии не знают про помощника по шейдерам/ресурс-пакам — начнём новую с актуальной инструкцией
-  if (!isNewSession && loadAiState().preambleVersion !== PREAMBLE_VERSION) {
+  if (!isNewSession && st0.preambleVersion !== PREAMBLE_VERSION) {
     isNewSession = true;
     sessionId = '';
   }
-  if (!sessionId) {
-    sessionId = 'ses_kotomarh_' + crypto.randomBytes(8).toString('hex');
-    settings.updateSettings({ aiSessionId: sessionId });
+  // --session передаём только с ID, который вернул сам OpenCode: на выдуманный
+  // ID чистый OpenCode отвечает ложным «Free usage limit reached».
+  if (sessionId && st0.sessionReal !== true) {
+    isNewSession = true;
+    sessionId = '';
   }
+  if (isNewSession) sessionId = '';
   h.sessionId = sessionId;
 
   busy = true;
@@ -499,7 +502,7 @@ async function send(text) {
       resolve();
     };
 
-    const runAttempt = (model, modelIndex) => new Promise((attemptDone) => {
+    const runAttempt = (model, modelIndex, sess) => new Promise((attemptDone) => {
       if (!current) { attemptDone({ code: -1, launchError: 'Запрос отменён' }); return; }
       current.text = '';
       current.blocks = new Map();
@@ -515,7 +518,7 @@ async function send(text) {
       const args = [
         'run', '--format', 'json', '--auto', '--standalone',
         '--model', model,
-        '--session', sessionId,
+        ...(sess ? ['--session', sess] : []),
         '--title', 'Kotomarh Launcher',
         prompt,
       ];
@@ -528,7 +531,6 @@ async function send(text) {
         return;
       }
       child = proc;
-      const isLastModel = modelIndex >= models.length - 1;
 
       const rl = readline.createInterface({ input: proc.stdout });
       rl.on('line', (line) => {
@@ -538,7 +540,15 @@ async function send(text) {
         try { evt = JSON.parse(s); } catch { return; }
         if (!current) return;
         try {
-          if (evt.sessionID) current.sessionId = evt.sessionID;
+          if (evt.sessionID) {
+            current.sessionId = evt.sessionID;
+            const st = loadAiState();
+            if (st.sessionReal !== true) { st.sessionReal = true; saveAiState(); }
+            if (settings.getSettings().aiSessionId !== evt.sessionID) {
+              settings.updateSettings({ aiSessionId: evt.sessionID });
+              h.sessionId = evt.sessionID;
+            }
+          }
           const p = textFromEvent(evt);
           if (p) {
             const id = p.id || 'main';
@@ -558,7 +568,6 @@ async function send(text) {
           if (evt.type === 'error') {
             const m = getErrorFromEvent(evt);
             current.errors.push(m);
-            if (isLastModel) emit({ type: 'notice', text: failMessage(m) });
           }
         } catch {}
       });
@@ -580,6 +589,15 @@ async function send(text) {
     (async () => {
       let lastError = '';
       let payload = null;
+      let retriedFresh = false;
+      const runModel = async (model, i, sess) => {
+        const res = await runAttempt(model, i, sess);
+        if (!current) return null;
+        const err = current.errors.length
+          ? current.errors.join('\n')
+          : (res.stderrTail.trim().split(/\r?\n/).slice(-3).join('\n') || (res.code !== 0 ? `ИИ завершился с кодом ${res.code}` : ''));
+        return { res, err };
+      };
       for (let i = 0; i < models.length; i++) {
         if (stopped) break;
         const model = models[i];
@@ -588,8 +606,11 @@ async function send(text) {
         } else {
           emit({ type: 'status', text: `Запрос к ${shortModelName(model)}…` });
         }
-        const res = await runAttempt(model, i);
-        if (!current) return;
+        let sess = sessionId;
+        let out = await runModel(model, i, sess);
+        if (!out) return;
+        let { res, err } = out;
+        if (current.sessionId) sessionId = current.sessionId;
         if (res.launchError) {
           payload = { error: res.launchError };
           break;
@@ -598,9 +619,24 @@ async function send(text) {
           payload = { text: current.text ? current.text + '\n\n⏹ Остановлено.' : '⏹ Остановлено.' };
           break;
         }
-        const err = current.errors.length
-          ? current.errors.join('\n')
-          : (res.stderrTail.trim().split(/\r?\n/).slice(-3).join('\n') || (res.code !== 0 ? `ИИ завершился с кодом ${res.code}` : ''));
+        // Сохранённая сессия могла пропасть (OpenCode ответит ложным лимитом) —
+        // один раз пробуем ту же модель в новой сессии без --session.
+        if (!current.text && sess && !retriedFresh && /free-limit|Free usage limit/i.test(err)) {
+          retriedFresh = true;
+          emit({ type: 'status', text: 'Сессия не найдена — начинаю новую…' });
+          out = await runModel(model, i, '');
+          if (!out) return;
+          ({ res, err } = out);
+          if (current.sessionId) sessionId = current.sessionId;
+          if (res.launchError) {
+            payload = { error: res.launchError };
+            break;
+          }
+          if (stopped) {
+            payload = { text: current.text ? current.text + '\n\n⏹ Остановлено.' : '⏹ Остановлено.' };
+            break;
+          }
+        }
         if (current.text) {
           if (res.code !== 0 && err) current.text += `\n\n⚠️ ${failMessage(err)}`;
           payload = {};
