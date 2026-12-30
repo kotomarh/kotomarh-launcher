@@ -13,6 +13,19 @@ const { fetchJson, hashFileSync, ensureDir } = require('./util');
 const API = 'https://api.modrinth.com/v2';
 const CACHE_TTL = 10 * 60 * 1000;
 const IRIS_PROJECT_ID = 'YL57xq9U';
+const BETA_RE = /(?:^|[^a-z])beta(?:[^a-z]|$)/i;
+const ALPHA_RE = /(?:^|[^a-z])alpha(?:[^a-z]|$)/i;
+const UNSTABLE_RE = /(alpha|beta|snapshot|pre-?release|rc\d)/i;
+const compatCache = new Map(); // key -> { ts, ok }
+
+/** Реальный тип версии с учётом пометок beta/alpha в номере или имени файла. */
+function effectiveVersionType(versionType, versionNumber) {
+  const t = String(versionType || '').toLowerCase();
+  const n = String(versionNumber || '');
+  if (t === 'beta' || BETA_RE.test(n)) return 'beta';
+  if (t === 'alpha' || ALPHA_RE.test(n)) return 'alpha';
+  return t || 'release';
+}
 // CurseForge: официальный API требует ключ, поэтому используем публичное зеркало api.curse.tools
 // (облако Cloudflare пропускает только запросы с браузерным User-Agent).
 const CF = 'https://api.curse.tools/v1/cf';
@@ -159,6 +172,32 @@ function cfModToHit(m, kind, installedMap) {
   };
 }
 
+/** Есть ли у мода CurseForge файл ровно под эту версию игры и загрузчик. */
+async function cfModSupports(m, { mc, loader }) {
+  if (!m || !mc) return true;
+  const id = m.id;
+  if (!id) return true;
+  const ld = String(loader || '').toLowerCase();
+  const ml = CF_LOADER[ld];
+  const idxs = Array.isArray(m.latestFilesIndexes) ? m.latestFilesIndexes : [];
+  if (idxs.length) {
+    const ok = idxs.some((x) => x && String(x.gameVersion || '') === mc && (!ld || !ml || Number(x.modLoader) === ml));
+    if (ok) return true;
+  }
+  if (ld && !ml) return true; // неизвестный загрузчик — не можем строго проверить
+  const key = `cf|${id}|${mc}|${ld}`;
+  const hit = compatCache.get(key);
+  if (hit && Date.now() - hit.ts < CACHE_TTL) return hit.ok;
+  try {
+    const files = await cfFiles(id, { gameVersion: mc, loader: ld });
+    const ok = files.length > 0;
+    compatCache.set(key, { ts: Date.now(), ok });
+    return ok;
+  } catch {
+    return true;
+  }
+}
+
 async function cfSearchMod({ kind, query, offset, limit, sort, mc, loader }) {
   const cls = CF_CLASS[kind] || 6;
   const q = String(query || '').trim();
@@ -175,11 +214,18 @@ async function cfSearchMod({ kind, query, offset, limit, sort, mc, loader }) {
   if (mc) params.set('gameVersion', mc);
   if (kind === 'mod' && loader && CF_LOADER[loader]) params.set('modLoaderType', String(CF_LOADER[loader]));
   const raw = await cfFetch(`/mods/search?${params.toString()}`);
-  const list = Array.isArray(raw && raw.data) ? raw.data : [];
+  let list = Array.isArray(raw && raw.data) ? raw.data : [];
+  const rawCount = list.length;
+  if (kind === 'mod' && mc) {
+    const flags = await Promise.all(list.map((m) => cfModSupports(m, { mc, loader })));
+    list = list.filter((_, i) => flags[i]);
+  }
   const installedMap = kind === 'mod' ? loadState().projects : {};
   const hits = list.map((m) => cfModToHit(m, kind, installedMap));
-  const total = raw && raw.pagination ? Number(raw.pagination.totalCount) || 0 : hits.length;
-  return { hits, total, source: 'curseforge' };
+  const reqLimit = Math.min(50, Math.max(1, Number(limit) || 12));
+  const rawTotal = raw && raw.pagination ? Number(raw.pagination.totalCount) || 0 : hits.length;
+  const total = offset === 0 && rawCount < reqLimit ? hits.length : rawTotal;
+  return { hits, total, rawCount, source: 'curseforge' };
 }
 
 /** Нормализованные данные проекта CurseForge в форме, похожей на проект Modrinth. */
@@ -289,7 +335,7 @@ function cfFileToVersion(f, kind = 'mod') {
     .filter((d) => d && Number(d.relationType) === 3 && d.modId)
     .map((d) => ({ dependency_type: 'required', project_id: `cf-${d.modId}` }));
   const releaseType = Number(f.releaseType);
-  const versionType = releaseType === 1 ? 'release' : releaseType === 2 ? 'beta' : 'alpha';
+  const versionType = effectiveVersionType(releaseType === 1 ? 'release' : releaseType === 2 ? 'beta' : 'alpha', f.displayName || f.fileName || '');
   const gvs = (Array.isArray(f.gameVersions) ? f.gameVersions : []).map((x) => String(x));
   const loaders = gvs.map((x) => x.toLowerCase()).filter((x) => ['forge', 'neoforge', 'fabric', 'quilt'].includes(x));
   return {
@@ -413,6 +459,30 @@ async function identifyInstalled(force = false) {
 
 // ---------- Поиск ----------
 
+/** Проверяет, что у проекта Modrinth реально есть версия под пару Minecraft + загрузчик. */
+async function modrinthSupports(id, mc, loader) {
+  if (!id || !mc || !loader) return true;
+  const key = `mr|${id}|${mc}|${loader}`;
+  const hit = compatCache.get(key);
+  if (hit && Date.now() - hit.ts < CACHE_TTL) return hit.ok;
+  try {
+    const params = new URLSearchParams({
+      game_versions: JSON.stringify([mc]),
+      loaders: JSON.stringify([loader]),
+    });
+    const versions = await fetchJson(`${API}/project/${encodeURIComponent(id)}/version?${params.toString()}`);
+    if (!Array.isArray(versions)) return true;
+    const ok = versions.some((v) =>
+      Array.isArray(v.game_versions) && v.game_versions.includes(mc) &&
+      Array.isArray(v.loaders) && v.loaders.map((x) => String(x).toLowerCase()).includes(loader)
+    );
+    compatCache.set(key, { ts: Date.now(), ok });
+    return ok;
+  } catch {
+    return true;
+  }
+}
+
 async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, categories }) {
   const typeFacet = kind === 'shader' ? 'project_type:shader' : kind === 'resourcepack' ? 'project_type:resourcepack' : 'project_type:mod';
   const facetGroups = [[typeFacet]];
@@ -435,8 +505,14 @@ async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, ca
     offset: String(Math.max(0, offset)),
   });
   const data = await fetchJson(`${API}/search?${params.toString()}`);
+  let rawHits = Array.isArray(data.hits) ? data.hits : [];
+  const rawCount = rawHits.length;
+  if (kind === 'mod' && mc && loader) {
+    const flags = await Promise.all(rawHits.map((h) => modrinthSupports(h.project_id, mc, loader)));
+    rawHits = rawHits.filter((_, i) => flags[i]);
+  }
   const installed = kind === 'mod' ? loadState().projects : packs.installedMap(kind);
-  const hits = (data.hits || []).map((h) => {
+  const hits = rawHits.map((h) => {
     const inst = installed[h.project_id] || null;
     return {
       projectId: h.project_id,
@@ -453,7 +529,10 @@ async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, ca
       kind,
     };
   });
-  return { hits, total: data.total_hits || 0, source: 'modrinth' };
+  const reqLimit = Math.min(30, Math.max(1, Number(limit) || 12));
+  const rawTotal = data.total_hits || 0;
+  const total = offset === 0 && rawCount < reqLimit ? hits.length : rawTotal;
+  return { hits, total, rawCount, source: 'modrinth' };
 }
 
 async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort = 'relevance', categories = [], source = 'all', mc: mcArg = '', loader: loaderArg = '' } = {}) {
@@ -500,10 +579,18 @@ async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort =
     });
     hits.sort((a, b) => (Number(b.downloads) || 0) - (Number(a.downloads) || 0));
   }
+  const reqOffset = Number(offset) || 0;
+  const hasMore = ok.some((x) => {
+    const rc = Number(x.r.rawCount) || 0;
+    const rt = Number(x.r.total) || 0;
+    return rc >= perLimit && perOffset + perLimit < rt;
+  });
   return {
     hits,
     total,
-    offset: Number(offset) || 0,
+    hasMore,
+    offset: reqOffset,
+    nextOffset: reqOffset + (dual ? perLimit * 2 : perLimit),
     limit: Number(limit) || 12,
     warnings: errors.map((x) => `${x.src === 'curseforge' ? 'CurseForge' : 'Modrinth'}: ${(x.err && x.err.message) || 'недоступен'}`),
     context: { mc, loader, kind, source: src },
@@ -530,7 +617,7 @@ function buildVersionData(v, kind) {
     projectId: v.project_id,
     versionId: v.id,
     versionNumber: v.version_number,
-    versionType: v.version_type,
+    versionType: effectiveVersionType(v.version_type, v.version_number),
     loaders: v.loaders || [],
     gameVersions: v.game_versions || [],
     fileName: primary.filename,
@@ -639,7 +726,9 @@ async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', ki
       throw new Error(`У мода нет версии${vLabel}${lName ? ` (${lName})` : ''} в CurseForge`);
     }
     const sorted = files.slice().sort((a, b) => String(b.fileDate || '').localeCompare(String(a.fileDate || '')));
-    const picked = sorted.find((f) => Number(f.releaseType) === 1) || sorted[0];
+    const picked = sorted.find((f) => Number(f.releaseType) === 1)
+      || sorted.find((f) => Number(f.releaseType) === 2)
+      || sorted[0];
     const data = cfFileToVersion(picked, kind);
     st.latestCache[cacheKey] = { ts: Date.now(), data };
     saveState();
@@ -703,10 +792,13 @@ async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', ki
   }
   let v;
   if (kind === 'mod') {
-    const releases = versions.filter((x) => x.version_type === 'release');
+    const pool = versions.slice().sort((a, b) => String(b.date_published || '').localeCompare(String(a.date_published || '')));
+    const releases = pool.filter((x) => x.version_type === 'release');
     // Стабильные релизы предпочитаем бетам/снапшотам, даже если те помечены как release
-    const stable = releases.filter((x) => !/(alpha|beta|snapshot|pre-?release|rc\d)/i.test(String(x.version_number || '')));
-    v = stable[0] || releases[0] || versions[0];
+    const stable = releases.filter((x) => !UNSTABLE_RE.test(String(x.version_number || '')));
+    // Если релизов нет — ставим бету (а не альфу), и помечаем установку как бету.
+    const betas = pool.filter((x) => effectiveVersionType(x.version_type, x.version_number) === 'beta');
+    v = stable[0] || releases[0] || betas[0] || pool[0];
   } else {
     let pool = versions.slice().sort((a, b) => String(b.date_published || '').localeCompare(String(a.date_published || '')));
     const releases = pool.filter((x) => x.version_type === 'release');
@@ -768,6 +860,7 @@ async function downloadVersion(version, { projectId, slug = '', title = '', sour
         title,
         versionId: version.versionId,
         versionNumber: version.versionNumber,
+        versionType: version.versionType || 'release',
         fileName: report.file || version.fileName,
         source,
         installedAt: Date.now(),
@@ -817,6 +910,7 @@ async function installProject(projectId, slug, title, opts = {}) {
   if (have && (have.versionId === version.versionId || sameFileOnDisk) && haveFile) {
     out.unchanged.push({
       projectId, title, versionNumber: have.versionNumber, fileName: have.fileName || version.fileName,
+      versionType: version.versionType || 'release',
       source: projectSource, url: version.url, sha1: version.sha1 || '', size: version.size || 0,
     });
   } else {
@@ -853,6 +947,7 @@ async function installProject(projectId, slug, title, opts = {}) {
       sha1: version.sha1 || '',
       size: version.size || 0,
       versionNumber: version.versionNumber,
+      versionType: version.versionType || 'release',
       fileName: report.file || version.fileName,
       status: report.status,
     });

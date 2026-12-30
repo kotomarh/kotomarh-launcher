@@ -2621,7 +2621,8 @@ function renderCatalog(def, res) {
     grid.innerHTML = c.hits.map((h) => projHtml(def, h)).join('');
     translateCatalogCards(grid);
   }
-  more.classList.toggle('hidden', c.hits.length >= c.total || !c.hits.length);
+  const moreAvailable = res && typeof res.hasMore === 'boolean' ? res.hasMore : c.hits.length < c.total;
+  more.classList.toggle('hidden', !moreAvailable || !c.hits.length);
 }
 
 async function searchCatalog(def, reset, opts = {}) {
@@ -2645,7 +2646,7 @@ async function searchCatalog(def, reset, opts = {}) {
     if (seq !== c.seq) return;
     c.total = res.total;
     c.hits = reset ? res.hits : c.hits.concat(res.hits);
-    c.offset = c.hits.length;
+    c.offset = Number.isFinite(Number(res.nextOffset)) ? Number(res.nextOffset) : c.hits.length;
     c.warnings = Array.isArray(res.warnings) ? res.warnings : [];
     c.loaded = true;
     renderCatalog(def, res);
@@ -2677,12 +2678,13 @@ async function onCatalogInstall(def, btn) {
       addedFile = main.fileName || '';
       const deps = res.installed.filter((x) => x.projectId !== pid);
       const kindWord = def.kind === 'shader' ? ' шейдер' : def.kind === 'resourcepack' ? ' ресурс-пак' : '';
-      toast(
-        `Установлен${kindWord}: ${hit.title} ${main.versionNumber}` +
-          (deps.length ? `\nЗависимости: ${deps.map((d) => `${d.title} ${d.versionNumber}`).join(', ')}` : ''),
-        'success',
-        4200
-      );
+      const depsLine = deps.length ? `\nЗависимости: ${deps.map((d) => `${d.title} ${d.versionNumber}`).join(', ')}` : '';
+      if (main.versionType === 'beta' || main.versionType === 'alpha') {
+        const typeLabel = main.versionType === 'beta' ? 'бета-версия' : 'альфа-версия';
+        toast(`Скачана ${typeLabel}: ${hit.title} ${main.versionNumber}${depsLine}`, main.versionType === 'beta' ? 'warn' : 'info', 6500);
+      } else {
+        toast(`Установлен${kindWord}: ${hit.title} ${main.versionNumber}${depsLine}`, 'success', 4200);
+      }
     } else if (res.unchanged && res.unchanged.length) {
       const u = res.unchanged.find((x) => x.projectId === pid) || res.unchanged[0];
       if (u.versionNumber) hit.installed = u.versionNumber;
@@ -9972,7 +9974,14 @@ async function installGroupMod(idx) {
       source: h.source === 'curseforge' ? 'curseforge' : '', mc: m.mc || '', loader: m.loader || '',
     });
     const nm = res && res.fileName ? res.fileName : '';
-    toast(`Мод «${h.title}» добавлен в мир${nm ? ' (' + nm + ')' : ''} — у остальных участников он докачается автоматически`, 'success', 6500);
+    const resInst = res && res.installed && Array.isArray(res.installed.installed) ? res.installed.installed : [];
+    const mainEntry = resInst.find((x) => x && x.projectId === h.projectId) || resInst[0] || null;
+    if (mainEntry && (mainEntry.versionType === 'beta' || mainEntry.versionType === 'alpha')) {
+      const typeLabel = mainEntry.versionType === 'beta' ? 'бета-версия' : 'альфа-версия';
+      toast(`Скачана ${typeLabel}: ${h.title} ${mainEntry.versionNumber || ''}${nm ? ' (' + nm + ')' : ''} — у остальных участников он докачается автоматически`, mainEntry.versionType === 'beta' ? 'warn' : 'info', 7000);
+    } else {
+      toast(`Мод «${h.title}» добавлен в мир${nm ? ' (' + nm + ')' : ''} — у остальных участников он докачается автоматически`, 'success', 6500);
+    }
     m.installing = '';
     renderGroupModResults();
     await refreshGroupMods();
