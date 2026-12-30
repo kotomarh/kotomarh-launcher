@@ -898,6 +898,10 @@
                   <label class="switch" title="Включить / выключить VPN"><input type="checkbox" id="setVpnEnabled"><span></span></label>
                 </div>
                 <div class="field-hint" id="setVpnStatus">Только для лаунчера: каталог, загрузки Minecraft, версии и Java. Другие программы и система не затрагиваются.</div>
+                <div class="vpn-set-speed" title="Текущая скорость VPN">
+                  <span>↓ <b id="setVpnSpeedDown">0 Б/с</b></span>
+                  <span>↑ <b id="setVpnSpeedUp">0 Б/с</b></span>
+                </div>
                 <div class="row-gap vpn-set-foot">
                   <button class="btn btn-ghost btn-sm" id="btnVpnOpenPanel" type="button"><svg class="ic"><use href="#i-user"/></svg>Аккаунт и трафик</button>
                 </div>
@@ -1477,16 +1481,15 @@
   </div>
 
   <!-- Arman VPN: встроенный мини-VPN только для лаунчера -->
-  <button class="vpn-fab" id="vpnFab" type="button" title="Arman VPN — только для лаунчера" aria-label="Включить или выключить Arman VPN">
-    <img src="assets/arman-vpn.png" alt="Arman VPN" draggable="false">
-    <span class="vpn-fab-dot" id="vpnFabDot"></span>
-  </button>
-  <button class="vpn-panel-btn" id="vpnPanelBtn" type="button" title="Открыть панель Arman VPN" aria-label="Открыть панель Arman VPN">
-    <svg class="ic"><use href="#i-sliders"/></svg>
-  </button>
-  <div class="vpn-fab-speeds" id="vpnFabSpeeds" title="Скорость VPN сейчас">
-    <span>↓ <b id="vpnFabSpeedDown">0 Б/с</b></span>
-    <span>↑ <b id="vpnFabSpeedUp">0 Б/с</b></span>
+  <div class="vpn-fab-wrap">
+    <button class="vpn-fab" id="vpnFab" type="button" title="Arman VPN — только для лаунчера" aria-label="Включить или выключить Arman VPN">
+      <span class="vpn-fab-rings" aria-hidden="true"></span>
+      <img src="assets/arman-vpn.png" alt="Arman VPN" draggable="false">
+    </button>
+    <div class="vpn-fab-status off" id="vpnFabStatus" aria-live="polite">
+      <span class="vpn-fab-status-dot"></span>
+      <b id="vpnFabStatusText">Не подключён</b>
+    </div>
   </div>
   <aside class="vpn-panel" id="vpnPanel" aria-hidden="true" aria-label="Arman VPN">
     <div class="vpn-head">
@@ -1513,7 +1516,15 @@
     <div class="vpn-error hidden" id="vpnError"></div>
     <div class="vpn-notice hidden" id="vpnNotice"></div>
 
-    <div class="vpn-stats vpn-stats-2">
+    <div class="vpn-stats">
+      <div class="vpn-stat">
+        <span class="vpn-stat-label">Скорость ↓</span>
+        <b id="vpnSpeedDown">0 Б/с</b>
+      </div>
+      <div class="vpn-stat">
+        <span class="vpn-stat-label">Скорость ↑</span>
+        <b id="vpnSpeedUp">0 Б/с</b>
+      </div>
       <div class="vpn-stat">
         <span class="vpn-stat-label">Принято</span>
         <b id="vpnTotalDown">0 Б</b>

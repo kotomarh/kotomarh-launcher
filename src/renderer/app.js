@@ -10371,7 +10371,16 @@ function renderVpn() {
     const pb0 = $('#vpnPowerBtn'); if (pb0) { pb0.disabled = true; pb0.classList.remove('on'); pb0.title = 'Включить VPN'; }
     const err0 = $('#vpnError'); if (err0) { err0.textContent = ui.loadError || ''; err0.classList.toggle('hidden', !ui.loadError); }
     const notice0 = $('#vpnNotice'); if (notice0) { notice0.textContent = ''; notice0.classList.add('hidden'); }
-    ['#vpnFabSpeedDown', '#vpnFabSpeedUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б/с'; });
+    const fstat0 = $('#vpnFabStatus');
+    if (fstat0) {
+      fstat0.classList.remove('on', 'busy', 'error');
+      fstat0.classList.add('off');
+      if (ui.loadError) fstat0.classList.replace('off', 'error');
+      else if (ui.loading) fstat0.classList.replace('off', 'busy');
+    }
+    const fstatText0 = $('#vpnFabStatusText');
+    if (fstatText0) fstatText0.textContent = ui.loadError ? 'Недоступен' : (ui.loading ? 'Подключение…' : 'Не подключён');
+    ['#vpnSpeedDown', '#vpnSpeedUp', '#setVpnSpeedDown', '#setVpnSpeedUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б/с'; });
     ['#vpnTotalDown', '#vpnTotalUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б'; });
     ['#vpnLoginBox', '#vpnSigninBox', '#vpnAccountBox'].forEach((s) => { const el = $(s); if (el) el.classList.add('hidden'); });
     return;
@@ -10384,10 +10393,28 @@ function renderVpn() {
   const signinActive = !hasAcc && !!(sn && sn.id && !['done', 'cancelled'].includes(sn.step));
   const invalidsignin = !hasAcc && !signinActive;
 
+  const fabBusy = !!(!st.on && (ui.loading || phaseBusy || ui.powerBusy || (signinActive && sn.step === 'working')));
+  const fabError = !!(!coreOk || st.phase === 'error' || (signinActive && sn.step === 'failed') || ui.loadError);
   fab.classList.toggle('on', !!st.on);
-  fab.classList.toggle('busy', !!(!st.on && (ui.loading || phaseBusy || (signinActive && sn.step === 'working'))));
-  fab.classList.toggle('error', !!(!coreOk || st.phase === 'error' || (signinActive && sn.step === 'failed')));
+  fab.classList.toggle('busy', fabBusy && !fabError);
+  fab.classList.toggle('error', fabError);
   fab.title = `Arman VPN — ${st.statusText || (st.on ? 'Подключено' : 'Выключено')}`;
+
+  const fstat = $('#vpnFabStatus');
+  if (fstat) {
+    fstat.classList.remove('off', 'on', 'busy', 'error');
+    fstat.classList.add(st.on ? 'on' : (fabError ? 'error' : (fabBusy ? 'busy' : 'off')));
+  }
+  const fstatText = $('#vpnFabStatusText');
+  if (fstatText) {
+    let lab = 'Не подключён';
+    if (!coreOk) lab = 'Недоступен';
+    else if (st.on) lab = 'Подключён';
+    else if (fabError) lab = 'Ошибка';
+    else if (ui.powerBusy) lab = st.enabled ? 'Отключение…' : 'Подключение…';
+    else if (st.enabled || fabBusy) lab = 'Подключение…';
+    fstatText.textContent = lab;
+  }
 
   const statusText = !coreOk ? 'Ядро не найдено' : (ui.loading && !ui.loaded ? 'Запуск…' : (st.statusText || (st.on ? 'Подключено' : 'Выключено')));
   const stText = $('#vpnStatusText'); if (stText) stText.textContent = statusText;
@@ -10430,8 +10457,12 @@ function renderVpn() {
   }
 
   const tr = st.traffic || {};
-  const sd = $('#vpnFabSpeedDown'); if (sd) sd.textContent = vpnFmtSpeed(tr.downRate);
-  const su = $('#vpnFabSpeedUp'); if (su) su.textContent = vpnFmtSpeed(tr.upRate);
+  const downRate = vpnFmtSpeed(tr.downRate);
+  const upRate = vpnFmtSpeed(tr.upRate);
+  const sd = $('#vpnSpeedDown'); if (sd) sd.textContent = downRate;
+  const su = $('#vpnSpeedUp'); if (su) su.textContent = upRate;
+  const ssd = $('#setVpnSpeedDown'); if (ssd) ssd.textContent = downRate;
+  const ssu = $('#setVpnSpeedUp'); if (ssu) ssu.textContent = upRate;
   const td = $('#vpnTotalDown'); if (td) td.textContent = fmtBytes(Math.max(0, Number(tr.down) || 0));
   const tu = $('#vpnTotalUp'); if (tu) tu.textContent = fmtBytes(Math.max(0, Number(tr.up) || 0));
 
@@ -10745,10 +10776,6 @@ function bindVpn() {
     } else {
       openVpnPanel();
     }
-  });
-  on('#vpnPanelBtn', 'click', () => {
-    if (state.vpnUi.open) closeVpnPanel();
-    else openVpnPanel();
   });
   on('#vpnClose', 'click', () => closeVpnPanel());
   on('#vpnPowerBtn', 'click', () => vpnTogglePower());
