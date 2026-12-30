@@ -12,8 +12,8 @@ const { satisfiesMavenRange, hashFileSync, nowStamp, ensureDir } = require('./ut
 
 const metaCache = new Map(); // filePath -> { key, meta }
 
-function modsDir() {
-  const info = settings.getInstanceInfo();
+function modsDir(versionId) {
+  const info = settings.getInstanceInfo(versionId ? String(versionId) : undefined);
   if (!info.instanceDir) throw new Error('Не выбрана папка сборки Minecraft');
   return path.join(info.instanceDir, 'mods');
 }
@@ -339,8 +339,8 @@ function readModMeta(absPath, fileName) {
   return meta;
 }
 
-function listMods() {
-  const dir = modsDir();
+function listMods(versionId) {
+  const dir = modsDir(versionId);
   if (!fs.existsSync(dir)) return [];
   const files = fs.readdirSync(dir).filter((f) => /\.jar(\.disabled)?$/i.test(f));
   const alive = new Set(files.map((f) => path.join(dir, f)));
@@ -600,11 +600,11 @@ async function deleteMod(fileName) {
   return { ok: true };
 }
 
-async function toggleMod(fileName) {
+async function toggleMod(fileName, versionId) {
   if (!fileName || path.basename(fileName) !== fileName || !/\.jar(\.disabled)?$/i.test(fileName)) {
     throw new Error('Некорректное имя файла');
   }
-  const dir = modsDir();
+  const dir = modsDir(versionId);
   const from = path.join(dir, fileName);
   if (!fs.existsSync(from)) throw new Error('Файл не найден');
   const toName = fileName.endsWith('.disabled') ? fileName.slice(0, -'.disabled'.length) : fileName + '.disabled';
@@ -618,8 +618,8 @@ async function toggleMod(fileName) {
 }
 
 /** Метаданные конкретного файла (для boost/rollback). */
-function getModByFile(fileName) {
-  const abs = path.join(modsDir(), fileName);
+function getModByFile(fileName, versionId) {
+  const abs = path.join(modsDir(versionId), fileName);
   return readModMeta(abs, fileName);
 }
 

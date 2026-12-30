@@ -336,12 +336,20 @@ function removeSkin(id) {
 
 /* ---------- CustomSkinLoader ---------- */
 
-function cslPaths() {
-  const info = settings.getInstanceInfo();
+/**
+ * CustomSkinLoader хранит конфиг и LocalSkin не в корне .minecraft, а в папке
+ * данных игры — DataDir = <gameDir>/CustomSkinLoader. Лаунчер запускает игру с
+ * --gameDir = папка версии (versions/<versionId>), поэтому и CSL читает
+ * versions/<versionId>/CustomSkinLoader. Пишем именно туда.
+ */
+function cslPaths(versionId) {
+  const info = settings.getInstanceInfo(versionId ? String(versionId) : undefined);
   if (!info.mcDir) throw new Error('Не найдена папка .minecraft — проверьте настройки');
-  const root = path.join(info.mcDir, 'CustomSkinLoader');
+  if (!info.instanceDir) throw new Error('Не выбрана сборка Minecraft');
+  const root = path.join(info.instanceDir, 'CustomSkinLoader');
   return {
     root,
+    versionId: info.versionId || '',
     configFile: path.join(root, 'CustomSkinLoader.json'),
     backupFile: path.join(root, 'CustomSkinLoader.json.launcher-backup'),
     localDir: path.join(root, 'LocalSkin'),
@@ -351,34 +359,80 @@ function cslPaths() {
   };
 }
 
-function findCslMod() {
+/** Полный набор профилей CSL 15.2 (как в его стандартном конфиге) с LocalSkin первым. */
+function defaultLoadlist() {
+  return [
+    { name: 'LocalSkin', type: 'Legacy', checkPNG: false, skin: 'LocalSkin/skins/{USERNAME}.png', model: 'auto', cape: 'LocalSkin/capes/{USERNAME}.png', elytra: 'LocalSkin/elytras/{USERNAME}.png' },
+    { name: 'Mojang', type: 'MojangAPI', apiRoot: 'https://api.mojang.com/', sessionRoot: 'https://sessionserver.mojang.com/' },
+    { name: 'LittleSkin', type: 'CustomSkinAPI', root: 'https://littleskin.cn/csl/' },
+    { name: 'BlessingSkin', type: 'CustomSkinAPI', root: 'https://skin.prinzeugen.net/' },
+    { name: 'ElyBy', type: 'ElyByAPI', root: 'http://skinsystem.ely.by/textures/' },
+    { name: 'TLauncher', type: 'ElyByAPI', root: 'https://auth.tlauncher.org/skin/profile/texture/login/' },
+    { name: 'GlitchlessGames', type: 'ElyByAPI', root: 'https://games.glitchless.ru/api/minecraft/users/profiles/textures/?nickname=' },
+    { name: 'MinecraftCapes', type: 'MinecraftCapesAPI', root: 'https://api.minecraftcapes.net/profile/' },
+    { name: 'OptiFine', type: 'Legacy', checkPNG: false, model: 'auto', cape: 'https://optifine.net/capes/{USERNAME}.png' },
+    { name: 'CloakPlus', type: 'Legacy', checkPNG: false, model: 'auto', cape: 'http://161.35.130.99/capes/{USERNAME}.png' },
+    { name: 'Wynntils', type: 'WynntilsAPI' },
+  ];
+}
+
+/** Поля, без которых запись LocalSkin в loadlist не работает (или читается как старый формат). */
+const LOCAL_SKIN_FIELDS = {
+  type: 'Legacy',
+  checkPNG: false,
+  skin: 'LocalSkin/skins/{USERNAME}.png',
+  model: 'auto',
+  cape: 'LocalSkin/capes/{USERNAME}.png',
+  elytra: 'LocalSkin/elytras/{USERNAME}.png',
+};
+
+const CSL_CONFIG_DEFAULTS = {
+  version: '15.2',
+  buildNumber: 42,
+  enableTransparentSkin: true,
+  // false: после первого найденного профиля (LocalSkin первым) не ждём остальные
+  // загрузчики и не тормозим вход в игру на таймаутах недоступных сайтов.
+  forceLoadAllTextures: false,
+  enableCape: true,
+  threadPoolSize: 8,
+  enableLogStdOut: false,
+  cacheExpiry: 30,
+  forceUpdateSkull: false,
+  enableLocalProfileCache: false,
+  enableCacheAutoClean: false,
+  forceDisableCache: false,
+};
+
+function findCslMod(versionId) {
   try {
-    return (require('./mods').listMods() || []).find((m) => m && (m.modId === 'customskinloader' || /customskinloader/i.test(m.realName || ''))) || null;
+    return (require('./mods').listMods(versionId) || []).find((m) => m && (m.modId === 'customskinloader' || /customskinloader/i.test(m.realName || ''))) || null;
   } catch {
     return null;
   }
 }
 
-function cslStatus() {
+function cslStatus(versionId) {
   let m = null;
-  try { m = findCslMod(); } catch {}
-  let configExists = false;
-  try { configExists = fs.existsSync(cslPaths().configFile); } catch {}
+  try { m = findCslMod(versionId); } catch {}
+  let p = null;
+  try { p = cslPaths(versionId); } catch {}
   return {
     installed: !!(m && m.enabled),
     disabled: !!(m && !m.enabled),
     fileName: m ? m.fileName : '',
     version: m ? m.version || '' : '',
-    configExists,
+    configExists: !!(p && fs.existsSync(p.configFile)),
+    versionId: p ? p.versionId : '',
   };
 }
 
 /**
- * Готовит конфиг CustomSkinLoader: LocalSkin первым в loadlist, чтобы local-скин
- * имел приоритет. При создании нового конфига прописывает остальные профили.
+ * Готовит конфиг CustomSkinLoader в папке данных игры (versions/<versionId>):
+ * современный формат CSL 15.2, LocalSkin первым и с полными полями, чтобы
+ * локальный скин находился без задержек. Существующие записи пользователя сохраняются.
  */
-function ensureConfig() {
-  const p = cslPaths();
+function ensureConfig(versionId) {
+  const p = cslPaths(versionId);
   ensureDir(p.skinsDir);
   ensureDir(p.capesDir);
   ensureDir(p.elytrasDir);
@@ -386,29 +440,52 @@ function ensureConfig() {
   let created = false;
   let changed = false;
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    config = { enable: true, loadlist: DEFAULT_PROFILES.map((name) => ({ name })) };
+    config = { ...CSL_CONFIG_DEFAULTS, loadlist: defaultLoadlist() };
     created = true;
     changed = true;
   } else {
-    let list = Array.isArray(config.loadlist) ? config.loadlist.slice() : [];
-    let norm = list
+    for (const [k, v] of Object.entries(CSL_CONFIG_DEFAULTS)) {
+      if (config[k] === undefined) { config[k] = v; changed = true; }
+    }
+    // Старый флаг enable CSL не знает (и стирает его сам) — убираем.
+    if (config.enable !== undefined) { delete config.enable; changed = true; }
+    // Локальный скин должен подхватываться сразу, а не после таймаутов сети.
+    if (config.forceLoadAllTextures !== false) { config.forceLoadAllTextures = false; changed = true; }
+
+    const rawList = Array.isArray(config.loadlist) ? config.loadlist : [];
+    let norm = rawList
       .map((x) => (typeof x === 'string' ? { name: x } : x && typeof x === 'object' ? { ...x } : null))
       .filter((x) => x && typeof x.name === 'string');
     if (!norm.length) {
-      norm = DEFAULT_PROFILES.map((name) => ({ name }));
+      norm = defaultLoadlist();
       changed = true;
-    }
-    const idx = norm.findIndex((x) => x.name === 'LocalSkin');
-    if (idx < 0) {
-      norm.unshift({ name: 'LocalSkin' });
-      changed = true;
-    } else if (idx > 0) {
-      const [ls] = norm.splice(idx, 1);
-      norm.unshift(ls);
-      changed = true;
+    } else {
+      // Старый/сокращённый формат: дозаполняем поля известных профилей по имени.
+      const defaults = new Map(defaultLoadlist().map((x) => [x.name, x]));
+      for (const item of norm) {
+        const def = defaults.get(item.name);
+        if (!def) continue;
+        for (const [k, v] of Object.entries(def)) {
+          if (item[k] === undefined) { item[k] = v; changed = true; }
+        }
+      }
+      const idx = norm.findIndex((x) => x.name === 'LocalSkin');
+      if (idx < 0) {
+        norm.unshift({ name: 'LocalSkin', ...LOCAL_SKIN_FIELDS });
+        changed = true;
+      } else {
+        const ls = norm[idx];
+        for (const [k, v] of Object.entries(LOCAL_SKIN_FIELDS)) {
+          if (ls[k] === undefined) { ls[k] = v; changed = true; }
+        }
+        if (idx > 0) {
+          const [x] = norm.splice(idx, 1);
+          norm.unshift(x);
+          changed = true;
+        }
+      }
     }
     if (changed) config.loadlist = norm;
-    if (config.enable === undefined) { config.enable = true; changed = true; }
   }
   if (changed) {
     if (fs.existsSync(p.configFile) && !fs.existsSync(p.backupFile)) {
@@ -419,12 +496,32 @@ function ensureConfig() {
   return { ...p, config, created, changed };
 }
 
-function removeLocalApplied(lib) {
+/** Копирует файл применённого скина из библиотеки в LocalSkin/skins запускаемой сборки. */
+function syncAppliedSkin(lib, p) {
+  const ap = lib && lib.applied;
+  if (!ap) return false;
+  const item = (lib.items || []).find((x) => x.id === ap.id);
+  const src = item ? path.join(skinsDir(), item.file) : '';
+  const name = path.basename(ap.fileName || `${ap.nick || 'Player'}.png`);
+  if (!src || !fs.existsSync(src)) return false;
+  const dst = path.join(p.skinsDir, name);
+  try {
+    const a = fs.readFileSync(src);
+    if (fs.existsSync(dst) && fs.readFileSync(dst).equals(a)) return true;
+    ensureDir(p.skinsDir);
+    fs.writeFileSync(dst, a);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeLocalApplied(lib, versionId) {
   const ap = lib.applied;
   lib.applied = null;
   if (!ap) return;
   try {
-    const p = cslPaths();
+    const p = cslPaths(versionId);
     const f = path.join(p.skinsDir, path.basename(ap.fileName || `${ap.nick || 'Player'}.png`));
     if (fs.existsSync(f)) fs.unlinkSync(f);
   } catch {}
@@ -433,15 +530,15 @@ function removeLocalApplied(lib) {
 const BUNDLED_CSL_NAME = 'CustomSkinLoader_Universal-15.2.jar';
 const BUNDLED_CSL_PATH = path.join(__dirname, '..', 'assets', BUNDLED_CSL_NAME);
 
-async function ensureMod() {
-  const m = findCslMod();
+async function ensureMod(versionId) {
+  const m = findCslMod(versionId);
   if (m && m.enabled) {
     return { installed: true, already: true, fileName: m.fileName, version: m.version || '' };
   }
   const mods = require('./mods');
   if (m && !m.enabled) {
-    await mods.toggleMod(m.fileName);
-    const m2 = findCslMod();
+    await mods.toggleMod(m.fileName, versionId);
+    const m2 = findCslMod(versionId);
     return { installed: !!(m2 && m2.enabled), already: false, enabledNow: true, fileName: m2 ? m2.fileName : '', version: m2 ? m2.version || '' : '' };
   }
   // Сначала ставим встроенный CustomSkinLoader (лежит в лаунчере, работает без интернета
@@ -449,13 +546,13 @@ async function ensureMod() {
   let bundledError = '';
   try {
     if (fs.existsSync(BUNDLED_CSL_PATH)) {
-      const dir = mods.modsDir();
+      const dir = mods.modsDir(versionId);
       fs.mkdirSync(dir, { recursive: true });
       const dest = path.join(dir, BUNDLED_CSL_NAME);
       if (!fs.existsSync(dest)) fs.copyFileSync(BUNDLED_CSL_PATH, dest);
       mods.invalidate(dest);
       try { require('./bus').emit('mods:changed'); } catch {}
-      const mB = findCslMod();
+      const mB = findCslMod(versionId);
       if (mB && mB.enabled) {
         return { installed: true, already: false, bundled: true, fileName: mB.fileName, version: mB.version || '15.2', warnings: [] };
       }
@@ -465,6 +562,10 @@ async function ensureMod() {
     bundledError = (e && e.message) || String(e);
   }
   const catalog = require('./catalog');
+  const selected = settings.getInstanceInfo().versionId;
+  if (versionId && String(versionId) !== String(selected)) {
+    throw new Error(`Не удалось установить встроенный CustomSkinLoader в сборку «${versionId}»${bundledError ? ` (${bundledError})` : ''}`);
+  }
   let res;
   try {
     res = await catalog.installProject(CSL_PROJECT_ID, CSL_SLUG, 'CustomSkinLoader', { kind: 'mod' });
@@ -472,7 +573,7 @@ async function ensureMod() {
     if (bundledError) throw new Error(`Не удалось установить встроенный CustomSkinLoader (${bundledError}); запасной вариант с Modrinth: ${(e && e.message) || e}`);
     throw e;
   }
-  const m3 = findCslMod();
+  const m3 = findCslMod(versionId);
   return {
     installed: !!(m3 && m3.enabled),
     already: false,
@@ -484,16 +585,23 @@ async function ensureMod() {
 }
 
 /**
- * Перед запуском игры: если в библиотеке выбран скин, гарантируем наличие
- * включённого CustomSkinLoader в текущей сборке (в т.ч. 1.12.2 Forge) и конфиг LocalSkin.
- * Ничего не делает, если скин не применён.
+ * Перед запуском игры: если в библиотеке выбран скин, синхронизируем его файл
+ * в LocalSkin/skins и конфиг CustomSkinLoader в папке запускаемой сборки
+ * (versions/<versionId>, в т.ч. версия сервера при запуске другой сборки)
+ * и гарантируем наличие включённого CustomSkinLoader в этой сборке (1.12.2 Forge,
+ * NeoForge, Fabric). Ничего не делает, если скин не применён.
  */
-async function ensureForLaunch() {
+async function ensureForLaunch(versionId) {
   let lib;
   try { lib = loadLibrary(); } catch { return { skipped: true }; }
   if (!lib || !lib.applied) return { skipped: true };
-  try { ensureConfig(); } catch {}
-  return ensureMod();
+  let cfg = null;
+  try {
+    cfg = ensureConfig(versionId);
+    syncAppliedSkin(lib, cfg);
+  } catch {}
+  const mod = await ensureMod(versionId);
+  return { ...mod, configFile: cfg ? cfg.configFile : '' };
 }
 
 /** Применяет скин из библиотеки: LocalSkin/skins/<ник>.png + конфиг CSL. */
@@ -517,6 +625,7 @@ function applySkin(id, opts = {}) {
     item: viewItem(item),
     gameRunning: !!opts.gameRunning,
     needRestart: true,
+    localSkinFile: dest,
     csl: cslStatus(),
   };
 }

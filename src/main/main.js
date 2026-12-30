@@ -632,8 +632,9 @@ function registerIpc() {
 
   // ---------- Запуск игры ----------
   ipcMain.handle('launch:start', wrap(async (opts) => {
-    // Если выбран скин, перед запуском гарантируем CustomSkinLoader в текущей сборке
-    try { await skins.ensureForLaunch(); } catch {}
+    // Если выбран скин, перед запуском гарантируем CustomSkinLoader, конфиг и файл скина
+    // в папке именно запускаемой сборки (opts.versionId, если запуск другой версии)
+    try { await skins.ensureForLaunch(opts && opts.versionId ? String(opts.versionId) : undefined); } catch {}
     return game.launch(opts || {});
   }));
   ipcMain.handle('launch:stop', wrap(async () => game.stopGame()));

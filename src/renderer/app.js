@@ -8115,9 +8115,11 @@ function renderSkins() {
   // Активный скин
   const appliedEl = $('#skinsApplied');
   if (appliedEl) {
+    appliedEl.classList.remove('hidden');
     if (applied) {
       const apItem = items.find((x) => x.id === applied.id);
-      appliedEl.innerHTML = `<div class="skins-applied-info">${icon('check')}<div><b>Активный скин: ${esc(applied.name || (apItem && apItem.name) || '')}</b><span>Применён для ника ${esc(applied.safeNick || applied.nick || '')} · файл LocalSkin/skins/${esc(applied.fileName || '')}</span></div></div><button class="btn btn-ghost btn-sm" id="btnSkinClear">${icon('x')}Снять скин</button>`;
+      const cslVer = (csl && csl.versionId) || lib.versionId || '…';
+      appliedEl.innerHTML = `<div class="skins-applied-info">${icon('check')}<div><b>Активный скин: ${esc(applied.name || (apItem && apItem.name) || '')}</b><span>Применён для ника ${esc(applied.safeNick || applied.nick || '')} · файл versions/${esc(cslVer)}/CustomSkinLoader/LocalSkin/skins/${esc(applied.fileName || '')}</span></div></div><button class="btn btn-ghost btn-sm" id="btnSkinClear">${icon('x')}Снять скин</button>`;
     } else {
       appliedEl.innerHTML = `<div class="skins-applied-info skins-applied-empty">${icon('info')}<div><b>Скин не применён</b><span>Нажмите «Применить» у любого скина в библиотеке — он пропишется для ника ${esc(lib.nick || '')} через CustomSkinLoader, а лаунчер сам установит и включит его в выбранной сборке (даже на 1.12.2).</span></div></div>`;
     }
