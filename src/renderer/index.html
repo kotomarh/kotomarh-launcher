@@ -392,6 +392,7 @@
           </div>
           <div class="toolbar-right">
             <span class="muted" id="modsCountLabel"></span>
+            <button class="btn btn-ghost btn-sm hidden" id="btnDeleteAllMods" title="Удалить все моды из сборки"><svg class="ic"><use href="#i-trash"/></svg>Удалить все</button>
             <button class="icon-btn" id="btnRefreshMods" title="Обновить список"><svg class="ic"><use href="#i-refresh"/></svg></button>
           </div>
         </div>
@@ -1172,8 +1173,15 @@
   <div class="details-card group-mod-card">
     <button class="icon-btn details-close" data-close-group-modal title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
     <div class="eyebrow">Мод для мира</div>
-    <h2 class="skin-gen-title" id="groupModTitle">Добавить мод</h2>
+    <h2 class="skin-gen-title" id="groupModTitle">Моды мира</h2>
     <p class="field-hint" id="groupModHint">Мод установится в сборку мира, а остальные участники автоматически докачают его при синхронизации.</p>
+    <div class="gm-current">
+      <div class="gm-current-head">
+        <span class="gm-current-title">Моды в мире <span class="muted" id="groupModCount"></span></span>
+        <button class="btn btn-ghost btn-sm" id="btnGroupModsClear" title="Убрать все моды из сборки мира"><svg class="ic"><use href="#i-trash"/></svg>Удалить все</button>
+      </div>
+      <div class="group-mod-current" id="groupModCurrent"></div>
+    </div>
     <div class="catalog-head group-mod-search">
       <div class="catalog-search">
         <svg class="ic"><use href="#i-search"/></svg>

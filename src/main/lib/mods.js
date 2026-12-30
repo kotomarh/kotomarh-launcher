@@ -600,6 +600,33 @@ async function deleteMod(fileName) {
   return { ok: true };
 }
 
+async function deleteAllMods() {
+  const dir = modsDir();
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => /\.jar(\.disabled)?$/i.test(f)); } catch { files = []; }
+  let removed = 0;
+  const failed = [];
+  for (const fileName of files) {
+    if (!fileName || path.basename(fileName) !== fileName) continue;
+    const abs = path.join(dir, fileName);
+    try {
+      if (!fs.existsSync(abs)) continue;
+      let trashed = false;
+      try {
+        const { shell } = require('electron');
+        if (shell && typeof shell.trashItem === 'function') { await shell.trashItem(abs); trashed = true; }
+      } catch {}
+      if (!trashed) await fsp.unlink(abs);
+      invalidate(abs);
+      removed++;
+    } catch (e) {
+      failed.push({ fileName, error: (e && e.message) || String(e) });
+    }
+  }
+  if (removed) bus.emit('mods:changed');
+  return { ok: true, removed, failed };
+}
+
 async function toggleMod(fileName, versionId) {
   if (!fileName || path.basename(fileName) !== fileName || !/\.jar(\.disabled)?$/i.test(fileName)) {
     throw new Error('Некорректное имя файла');
@@ -632,6 +659,7 @@ module.exports = {
   importFile,
   importPaths,
   deleteMod,
+  deleteAllMods,
   toggleMod,
   invalidate,
 };

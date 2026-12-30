@@ -114,6 +114,7 @@ function normWorld(w, ownerId, ownerNick) {
     sharedAt: Number((w && w.sharedAt) || Date.now()) || Date.now(),
     updatedAt: Number((w && w.updatedAt) || Date.now()) || Date.now(),
     modsAdded,
+    modsRemovedAt: Number((w && w.modsRemovedAt) || 0) || 0,
     play: w && w.play && w.play.byId ? { byId: String(w.play.byId), byNick: String(w.play.byNick || '').slice(0, 32), at: Number(w.play.at) || 0 } : null,
   };
 }
@@ -596,6 +597,8 @@ async function handleExtraMessage(topic, p, msg) {
     const w = g.worlds.find((x) => x.id === wid);
     const m = p.mod && typeof p.mod === 'object' ? p.mod : null;
     if (!w || !m || !m.fileName) return;
+    // Старое сообщение о добавлении мода, которое было удалено владельцем позже
+    if (fromId === w.ownerId && at <= (Number(w.modsRemovedAt) || 0)) return;
     const fileName = String(m.fileName);
     if (fileName !== path.basename(fileName) || !/\.jar$/i.test(fileName)) return;
     const sha1 = String(m.sha1 || '');
@@ -610,6 +613,40 @@ async function handleExtraMessage(topic, p, msg) {
       changed = true;
     }
     if (fromId !== me.id) syncWorld(gid, wid).catch(() => {});
+  } else if (p.t === 'grp-mod-del') {
+    if (!fromId) return;
+    const wid = String(p.wid || '');
+    const w = g.worlds.find((x) => x.id === wid);
+    if (!w || w.ownerId !== fromId) return; // удалять моды из мира может только владелец
+    const names = (Array.isArray(p.fileNames) ? p.fileNames : [])
+      .slice(0, 2000)
+      .map((n) => String(n || ''))
+      .filter((n) => n && n === path.basename(n) && /\.jar(\.disabled)?$/i.test(n));
+    if (!names.length) return;
+    const set = new Set(names);
+    const before = w.modsAdded.length;
+    w.modsAdded = w.modsAdded.filter((x) => !set.has(x.fileName));
+    if (w.modsAdded.length !== before) changed = true;
+    const when = Number(p.at) || at;
+    if (when > (Number(w.modsRemovedAt) || 0)) { w.modsRemovedAt = when; changed = true; }
+    if (when > (Number(w.updatedAt) || 0)) { w.updatedAt = when; changed = true; }
+    if (fromId !== me.id) {
+      const vid = (w.local && w.local.versionId) || '';
+      if (vid) {
+        try {
+          const info = settings.getInstanceInfo(vid);
+          if (info && info.exists) {
+            const mdir = path.resolve(info.instanceDir, 'mods');
+            for (const n of names) {
+              const full = path.resolve(mdir, n);
+              if (!full.startsWith(mdir + path.sep)) continue;
+              try { if (fs.existsSync(full)) await trashOrUnlink(full); } catch {}
+            }
+          }
+        } catch {}
+      }
+    }
+    changed = true;
   }
 
   if (changed) { save(); emit(); }
@@ -921,6 +958,24 @@ async function syncWorldInner(gid, wid, job) {
     emitSoon();
   }
 
+  // Убираем из локальной сборки моды, которые владелец удалил из мира (пока мы были не в сети)
+  if (myEpoch !== epoch) return;
+  const manMods = new Set((Array.isArray(man.mods) ? man.mods : []).map((m) => String((m && m.fileName) || '')));
+  const dropNames = [];
+  for (const m of Array.isArray(w.modsAdded) ? w.modsAdded : []) {
+    if (m && m.fileName && !manMods.has(String(m.fileName))) dropNames.push(String(m.fileName));
+  }
+  if (dropNames.length) {
+    for (const fn of dropNames) {
+      if (myEpoch !== epoch) return;
+      if (!fn || fn !== path.basename(fn) || !/\.jar$/i.test(fn)) continue;
+      const full = path.join(modsDir, fn);
+      try { if (fs.existsSync(full)) await trashOrUnlink(full); } catch {}
+    }
+    w.modsAdded = (Array.isArray(w.modsAdded) ? w.modsAdded : []).filter((m) => !(m && dropNames.includes(String(m.fileName))));
+    try { save(); } catch {}
+  }
+
   const cur = state.groups[gid] && state.groups[gid].worlds.find((x) => x.id === wid);
   if (!cur || myEpoch !== epoch) return;
   cur.local = { versionId, worldName: targetName, syncedAt: Date.now(), isHost: false, files: filesCache };
@@ -1053,7 +1108,7 @@ function viewState() {
         const f = friendMap.get(w.ownerId);
         return {
           id: w.id, title: w.title, worldName: w.worldName, ownerId: w.ownerId, ownerNick: w.ownerNick,
-          build: w.build, sharedAt: w.sharedAt, updatedAt: w.updatedAt, modsAdded: w.modsAdded,
+          build: w.build, sharedAt: w.sharedAt, updatedAt: w.updatedAt, modsAdded: w.modsAdded, modsRemovedAt: w.modsRemovedAt || 0,
           isMine: w.ownerId === me.id,
           ownerOnline: w.ownerId === me.id ? true : !!(f && f.online),
           playActive: w.play && now - w.play.at < 3 * 3600 * 1000 ? w.play : null,
@@ -1308,12 +1363,183 @@ async function startGroupServer(gid, wid, opts) {
   return server.getStatus();
 }
 
+async function trashOrUnlink(full) {
+  try {
+    const { shell } = require('electron');
+    if (shell && typeof shell.trashItem === 'function') { await shell.trashItem(full); return; }
+  } catch {}
+  await fs.promises.unlink(full);
+}
+
+function ownerVersionIdForWorld(w) {
+  const me = meInfo();
+  let versionId = (w.local && w.local.versionId) || '';
+  if (!versionId && w.ownerId === me.id) {
+    const nm = safeVersionName(w.build && w.build.buildName);
+    try {
+      if (nm && settings.getInstanceInfo(nm).exists) {
+        versionId = nm;
+        w.local = { ...(w.local || {}), versionId: nm, worldName: w.worldName, syncedAt: (w.local && w.local.syncedAt) || 0, isHost: true, files: (w.local && w.local.files) || {} };
+      }
+    } catch {}
+  }
+  return versionId;
+}
+
+function listWorldMods(gid, wid) {
+  const me = meInfo();
+  const g = state.groups[gid];
+  const w = g && g.worlds.find((x) => x.id === wid);
+  if (!g || !w) throw new Error('Мир не найден в группе');
+  let versionId = (w.local && w.local.versionId) || '';
+  if (!versionId && w.ownerId === me.id) {
+    const nm = safeVersionName(w.build && w.build.buildName);
+    try { if (nm && settings.getInstanceInfo(nm).exists) versionId = nm; } catch {}
+  }
+  const metas = new Map((Array.isArray(w.modsAdded) ? w.modsAdded : []).filter((m) => m && m.fileName).map((m) => [m.fileName, m]));
+  const out = [];
+  const seen = new Set();
+  if (versionId) {
+    let info = null;
+    try { info = settings.getInstanceInfo(versionId); } catch {}
+    const mdir = info && info.exists ? path.join(info.instanceDir, 'mods') : '';
+    let ents = [];
+    try { ents = mdir ? fs.readdirSync(mdir, { withFileTypes: true }) : []; } catch {}
+    for (const d of ents) {
+      if (!d.isFile() || !/\.jar$/i.test(d.name)) continue;
+      let st;
+      try { st = fs.statSync(path.join(mdir, d.name)); } catch { continue; }
+      const meta = metas.get(d.name) || null;
+      seen.add(d.name);
+      out.push({
+        fileName: d.name,
+        title: (meta && meta.title) || d.name.replace(/\.jar$/i, ''),
+        size: st.size,
+        projectId: (meta && meta.projectId) || '',
+        addedByNick: (meta && meta.addedByNick) || '',
+        added: !!meta,
+      });
+    }
+    // Если сборка есть, но файл из modsAdded пропал с диска — показываем, чтобы можно было убрать запись
+    for (const m of Array.isArray(w.modsAdded) ? w.modsAdded : []) {
+      if (!m || !m.fileName || seen.has(m.fileName)) continue;
+      seen.add(m.fileName);
+      out.push({
+        fileName: m.fileName, title: m.title || m.fileName, size: Number(m.size) || 0,
+        projectId: m.projectId || '', addedByNick: m.addedByNick || '', added: true, missing: true,
+      });
+    }
+  } else {
+    for (const m of Array.isArray(w.modsAdded) ? w.modsAdded : []) {
+      if (!m || !m.fileName) continue;
+      out.push({
+        fileName: m.fileName, title: m.title || m.fileName, size: Number(m.size) || 0,
+        projectId: m.projectId || '', addedByNick: m.addedByNick || '', added: true, missing: true,
+      });
+    }
+  }
+  out.sort((a, b) => String(a.title).localeCompare(String(b.title), 'ru'));
+  return { versionId, isMine: w.ownerId === me.id, mods: out };
+}
+
+async function removeModFromWorld(gid, wid, fileName) {
+  const me = meInfo();
+  const g = state.groups[gid];
+  const w = g && g.worlds.find((x) => x.id === wid);
+  if (!g || !w) throw new Error('Мир не найден в группе');
+  if (w.ownerId !== me.id) throw new Error('Удалять моды из мира может только его владелец');
+  const fn = String(fileName || '');
+  if (!fn || fn !== path.basename(fn) || !/\.jar(\.disabled)?$/i.test(fn)) throw new Error('Некорректное имя файла мода');
+  const versionId = ownerVersionIdForWorld(w);
+  let removedDisk = false;
+  if (versionId) {
+    let info = null;
+    try { info = settings.getInstanceInfo(versionId); } catch {}
+    if (info && info.exists) {
+      const mdir = path.resolve(info.instanceDir, 'mods');
+      const full = path.resolve(mdir, fn);
+      if (!full.startsWith(mdir + path.sep)) throw new Error('Некорректный путь');
+      if (fs.existsSync(full)) { await trashOrUnlink(full); removedDisk = true; }
+    }
+  }
+  const meta = (Array.isArray(w.modsAdded) ? w.modsAdded : []).find((x) => x && x.fileName === fn) || null;
+  if (!removedDisk && !meta) throw new Error('Мод не найден в мире');
+  const title = (meta && meta.title) || fn;
+  w.modsAdded = (Array.isArray(w.modsAdded) ? w.modsAdded : []).filter((x) => x && x.fileName !== fn);
+  const now = Date.now();
+  w.modsRemovedAt = Math.max(Number(w.modsRemovedAt) || 0, now);
+  w.updatedAt = now;
+  save();
+  emit();
+  let relayError = '';
+  try {
+    await sendRelay(groupTopic(gid), {
+      t: 'grp-mod-del', gid, wid, from: { id: me.id, nick: me.nick }, at: now, fileNames: [fn],
+    });
+  } catch (e) { relayError = String((e && e.message) || e); }
+  return { ok: true, fileName: fn, title, relayError };
+}
+
+async function removeAllModsFromWorld(gid, wid) {
+  const me = meInfo();
+  const g = state.groups[gid];
+  const w = g && g.worlds.find((x) => x.id === wid);
+  if (!g || !w) throw new Error('Мир не найден в группе');
+  if (w.ownerId !== me.id) throw new Error('Удалять моды из мира может только его владелец');
+  const versionId = ownerVersionIdForWorld(w);
+  const names = new Set();
+  for (const m of Array.isArray(w.modsAdded) ? w.modsAdded : []) {
+    if (m && m.fileName && m.fileName === path.basename(m.fileName) && /\.jar(\.disabled)?$/i.test(m.fileName)) names.add(m.fileName);
+  }
+  let info = null;
+  if (versionId) {
+    try { info = settings.getInstanceInfo(versionId); } catch {}
+  }
+  if (info && info.exists) {
+    const mdir = path.resolve(info.instanceDir, 'mods');
+    let ents = [];
+    try { ents = fs.readdirSync(mdir, { withFileTypes: true }); } catch {}
+    for (const d of ents) {
+      if (!d.isFile() || !/\.jar(\.disabled)?$/i.test(d.name)) continue;
+      names.add(d.name);
+    }
+  }
+  if (!names.size) throw new Error('В мире нет модов для удаления');
+  const failed = [];
+  const removedNames = [];
+  if (info && info.exists) {
+    const mdir = path.resolve(info.instanceDir, 'mods');
+    for (const n of names) {
+      const full = path.resolve(mdir, n);
+      if (!full.startsWith(mdir + path.sep)) continue;
+      if (!fs.existsSync(full)) { removedNames.push(n); continue; }
+      try { await trashOrUnlink(full); removedNames.push(n); } catch (e) { failed.push({ fileName: n, error: (e && e.message) || String(e) }); }
+    }
+  } else {
+    for (const n of names) removedNames.push(n);
+  }
+  w.modsAdded = [];
+  const now = Date.now();
+  w.modsRemovedAt = Math.max(Number(w.modsRemovedAt) || 0, now);
+  w.updatedAt = now;
+  save();
+  emit();
+  let relayError = '';
+  try {
+    await sendRelay(groupTopic(gid), {
+      t: 'grp-mod-del', gid, wid, from: { id: me.id, nick: me.nick }, at: now, fileNames: removedNames,
+    });
+  } catch (e) { relayError = String((e && e.message) || e); }
+  return { ok: true, total: names.size, removed: removedNames.length, failed, relayError };
+}
+
 async function installModToWorld(gid, wid, opts) {
   const g = state.groups[gid];
   const w = g && g.worlds.find((x) => x.id === wid);
   if (!g || !w) throw new Error('Мир не найден в группе');
   const o = opts && typeof opts === 'object' ? opts : {};
   const me = meInfo();
+  if (w.ownerId !== me.id) throw new Error('Добавлять моды в мир может только его владелец');
   // Нужна локальная сборка мира
   let versionId = w.local && w.local.versionId ? w.local.versionId : '';
   if (!versionId) {
@@ -1375,8 +1601,10 @@ async function installModToWorld(gid, wid, opts) {
     }
   } catch {}
   if (!modInfo) throw new Error('Мод установлен, но файл не найден в папке mods сборки');
-  // Добавляем в мир (если это чужой мир — тоже, чтобы разослать)
-  if (!w.modsAdded.some((x) => x.sha1 === modInfo.sha1 || x.fileName === modInfo.fileName)) w.modsAdded.push(modInfo);
+  // Добавляем в мир (заменяя прежнюю запись с тем же файлом/хешем)
+  w.modsAdded = (Array.isArray(w.modsAdded) ? w.modsAdded : [])
+    .filter((x) => x && (x.fileName !== modInfo.fileName && (!modInfo.sha1 || x.sha1 !== modInfo.sha1)));
+  w.modsAdded.push(modInfo);
   w.updatedAt = Date.now();
   save();
   emit();
@@ -1509,6 +1737,7 @@ function shutdown() {
 module.exports = {
   init, shutdown, reload, getState: viewState,
   createGroup, removeGroup, setActive, inviteFriend, respondInvite, sendChat,
-  listLocalWorlds, shareWorld, syncWorld, startGroupServer, installModToWorld, onServerChanged,
-  _test: { groupTopic, safeRel, safeWorldName, normLoader, buildManifest, handleHttp, ensureFileServer, resolveLocalBuild, activeTopics },
+  listLocalWorlds, shareWorld, syncWorld, startGroupServer, installModToWorld,
+  listWorldMods, removeModFromWorld, removeAllModsFromWorld, onServerChanged,
+  _test: { groupTopic, safeRel, safeWorldName, normLoader, buildManifest, handleHttp, ensureFileServer, resolveLocalBuild, activeTopics, handleExtraMessage },
 };

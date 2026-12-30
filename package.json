@@ -1,7 +1,7 @@
 {
   "name": "kotomarh-launcher",
   "version": "0.1.0",
-  "kotomarhBuild": 25,
+  "kotomarhBuild": 26,
   "description": "Kotomarh Launcher — простой красивый лаунчер Minecraft с ИИ-помощником",
   "main": "src/main/main.js",
   "private": true,

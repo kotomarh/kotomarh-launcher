@@ -412,6 +412,11 @@ function registerIpc() {
     catalog.identifyInstalled(true).catch(() => {});
     return r;
   }));
+  ipcMain.handle('mods:deleteAll', wrap(async () => {
+    const r = await mods.deleteAllMods();
+    catalog.identifyInstalled(true).catch(() => {});
+    return r;
+  }));
 
   // ---------- Каталог Modrinth ----------
   // ---------- Готовые сборки (модпаки Modrinth) ----------
@@ -677,6 +682,9 @@ function registerIpc() {
   ipcMain.handle('groups:syncWorld', wrap(async (gid, wid) => groups.syncWorld(gid, wid)));
   ipcMain.handle('groups:startServer', wrap(async (gid, wid, opts) => groups.startGroupServer(gid, wid, opts || {})));
   ipcMain.handle('groups:installMod', wrap(async (gid, wid, opts) => groups.installModToWorld(gid, wid, opts || {})));
+  ipcMain.handle('groups:listMods', wrap(async (gid, wid) => groups.listWorldMods(gid, wid)));
+  ipcMain.handle('groups:removeMod', wrap(async (gid, wid, fileName) => groups.removeModFromWorld(gid, wid, fileName)));
+  ipcMain.handle('groups:removeAllMods', wrap(async (gid, wid) => groups.removeAllModsFromWorld(gid, wid)));
 
   // ---------- Radmin VPN (подключение друзей в обход CGNAT) ----------
   ipcMain.handle('radmin:scan', wrap(async () => radmin.scan()));

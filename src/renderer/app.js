@@ -2260,6 +2260,8 @@ function renderMods() {
   $('#modsCountLabel').textContent = state.mods.length
     ? `${totalText} · включено ${enabled}${q ? ` · найдено ${list.length}` : ''}`
     : '';
+  const delAllBtn = $('#btnDeleteAllMods');
+  if (delAllBtn) delAllBtn.classList.toggle('hidden', !state.mods.length);
   if (!list.length) {
     listEl.innerHTML = '';
     emptyEl.classList.remove('hidden');
@@ -2371,6 +2373,32 @@ function bindMods() {
     await loadMods();
     scheduleBoostRefresh();
     toast('Список модов обновлён', 'info', 1800);
+  });
+  on('#btnDeleteAllMods', 'click', async () => {
+    const n = state.mods.length;
+    if (!n) return;
+    const okDel = await uiConfirm({
+      title: 'Удалить все моды?',
+      text: `Все моды (${n}) будут убраны из сборки.`,
+      note: 'Файлы перемещаются в корзину — при желании их можно вернуть.',
+      confirmText: 'Удалить все',
+      icon: 'trash',
+    });
+    if (!okDel) return;
+    const btn = $('#btnDeleteAllMods');
+    if (btn) btn.disabled = true;
+    try {
+      const r = await api.mods.removeAll();
+      const removed = Number((r && r.removed) || 0);
+      const failed = Array.isArray(r && r.failed) ? r.failed : [];
+      if (removed) toast(`Удалено модов: ${removed}`, 'info', 2600);
+      if (failed.length) toast(`Не удалось удалить файлов: ${failed.length}`, 'warn', 5000);
+    } catch (err) {
+      toast(err.message, 'error', 7000);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+    await loadMods();
   });
   on('#btnPickMods', 'click', async () => {
     try {
@@ -9503,7 +9531,7 @@ function groupWorldHtml(g, w) {
     syncHtml = `<div class="gw-sync"><div class="gw-sync-text">${icon('check')}<span>Мир и моды синхронизированы</span></div></div>`;
   }
 
-  const mods = (w.modsAdded || []).map((m) => `<span class="gw-mod-chip added" title="${esc(m.fileName || '')} — добавил ${esc(m.addedByNick || 'участник')}">${esc(m.title || m.fileName)}</span>`).join('');
+  const mods = (w.modsAdded || []).map((m) => `<span class="gw-mod-chip added" title="${esc(m.fileName || '')} — добавил ${esc(m.addedByNick || 'участник')}"><span class="gw-mod-name">${esc(m.title || m.fileName)}</span>${w.isMine ? `<button type="button" class="gw-mod-x" data-gw-unmod="${esc(m.fileName || '')}" data-gw-unmod-title="${esc(m.title || m.fileName || '')}" title="Удалить мод из мира">×</button>` : ''}</span>`).join('');
 
   let localText;
   if (srvActive) {
@@ -9569,7 +9597,7 @@ function openGroupWorldMenu(x, y, gid, wid) {
     items.push('<button type="button" data-wm-action="start-nocheats">Запустить сервер без читов</button>');
   }
   if (!w.isMine) items.push(`<button type="button" data-wm-action="sync">${w.local ? 'Обновить мир и моды' : 'Скачать мир и моды'}</button>`);
-  items.push(`<button type="button" data-wm-action="mod" ${w.isMine ? '' : 'disabled'}>Добавить мод${w.isMine ? '' : ' (только владелец)'}</button>`);
+  items.push(`<button type="button" data-wm-action="mod" ${w.isMine ? '' : 'disabled'}>${w.isMine ? 'Моды мира (добавить / удалить)' : 'Добавить мод (только владелец)'}</button>`);
   menu.innerHTML = items.join('');
   state.groups.menuWorld = { gid, wid };
   menu.classList.remove('hidden');
@@ -9739,9 +9767,10 @@ function openGroupModModal(gid, wid) {
   state.groups.mod = {
     gid, wid, title: w.title, mc: b.mc || '', loader: b.loader && b.loader !== 'vanilla' ? b.loader : '',
     results: [], searched: false, seq: 0, installing: '', loading: false,
+    current: [], currentLoading: true, removing: '',
   };
   const titleEl = $('#groupModTitle');
-  if (titleEl) titleEl.textContent = `Добавить мод в «${w.title}»`;
+  if (titleEl) titleEl.textContent = `Моды мира «${w.title}»`;
   const hintEl = $('#groupModHint');
   if (hintEl) {
     const ctx = [b.mc ? 'Minecraft ' + b.mc : '', b.loader && b.loader !== 'vanilla' ? (loaderName(b.loader) || b.loader) : ''].filter(Boolean).join(' · ');
@@ -9754,8 +9783,113 @@ function openGroupModModal(gid, wid) {
   const box = $('#groupModResults');
   if (box) box.innerHTML = '<div class="gm-empty">Введите название мода и нажмите «Найти» — или посмотрите популярные моды для этой сборки.</div>';
   openGroupModal('groupModModal');
+  refreshGroupMods();
   setTimeout(() => { try { if (q) q.focus(); } catch {} }, 60);
   searchGroupMods();
+}
+
+function renderGroupModsList() {
+  const m = state.groups.mod;
+  const box = $('#groupModCurrent');
+  const cnt = $('#groupModCount');
+  const clearBtn = $('#btnGroupModsClear');
+  if (!m || !box) return;
+  const list = Array.isArray(m.current) ? m.current : [];
+  if (cnt) cnt.textContent = list.length ? `· ${list.length}` : '';
+  if (clearBtn) {
+    clearBtn.classList.toggle('hidden', !list.length);
+    clearBtn.disabled = !!m.removing;
+  }
+  if (m.currentLoading) {
+    box.innerHTML = '<div class="gm-empty gm-empty-sm"><span class="spinner"></span> Загружаю моды мира…</div>';
+    return;
+  }
+  if (!list.length) {
+    box.innerHTML = '<div class="gm-empty gm-empty-sm">В этом мире пока нет модов — найдите и добавьте мод ниже.</div>';
+    return;
+  }
+  box.innerHTML = list.map((x) => {
+    const busy = m.removing === x.fileName;
+    const sub = [x.added && x.addedByNick ? `добавил ${x.addedByNick}` : '', Number(x.size) ? fmtBytes(x.size) : ''].filter(Boolean).join(' · ');
+    return `<div class="gm-row">
+      <div class="gm-info"><div class="gm-title" title="${esc(x.title || x.fileName)}">${esc(x.title || x.fileName)}</div><div class="gm-sub" title="${esc(x.fileName)}">${esc(sub || x.fileName)}</div></div>
+      <button class="btn btn-ghost btn-sm gm-remove" data-gm-remove="${esc(x.fileName)}" data-gm-remove-title="${esc(x.title || x.fileName)}" ${m.removing ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Удаляю…' : 'Удалить'}</button>
+    </div>`;
+  }).join('');
+}
+
+async function refreshGroupMods() {
+  const m = state.groups.mod;
+  if (!m) return;
+  m.currentLoading = true;
+  renderGroupModsList();
+  try {
+    const r = await api.groups.listMods(m.gid, m.wid);
+    if (state.groups.mod !== m) return;
+    m.current = Array.isArray(r && r.mods) ? r.mods : [];
+  } catch (e) {
+    if (state.groups.mod !== m) return;
+    m.current = [];
+    toast('Не удалось получить список модов мира: ' + (e.message || e), 'warn', 5000);
+  }
+  m.currentLoading = false;
+  renderGroupModsList();
+}
+
+async function removeGroupMod(fileName, title) {
+  const m = state.groups.mod;
+  if (!m || !fileName || m.removing) return;
+  const name = title || fileName;
+  const okDel = await uiConfirm({
+    title: 'Удалить мод из мира?',
+    text: `Мод «${name}» будет убран из сборки мира.`,
+    note: 'Файл перемещается в корзину. У остальных участников мод удалится автоматически при синхронизации.',
+    confirmText: 'Удалить мод',
+    icon: 'trash',
+  });
+  if (!okDel) return;
+  m.removing = fileName;
+  renderGroupModsList();
+  try {
+    const r = await api.groups.removeMod(m.gid, m.wid, fileName);
+    if (r && r.relayError) toast(`Мод «${name}» удалён локально, но группа не получила уведомление: ${r.relayError}`, 'warn', 7000);
+    else toast(`Мод удалён из мира: ${name}`, 'success', 3600);
+  } catch (e) {
+    toast('Не удалось удалить мод: ' + (e.message || e), 'error', 7000);
+  }
+  m.removing = '';
+  await refreshGroupMods();
+  await loadGroups(true);
+}
+
+async function removeAllGroupMods() {
+  const m = state.groups.mod;
+  if (!m || m.removing) return;
+  const n = Array.isArray(m.current) ? m.current.length : 0;
+  if (!n) return;
+  const okDel = await uiConfirm({
+    title: 'Удалить все моды из мира?',
+    text: `Все моды (${n}) будут убраны из сборки мира.`,
+    note: 'Файлы перемещаются в корзину. У остальных участников они удалятся автоматически при синхронизации.',
+    confirmText: 'Удалить все',
+    icon: 'trash',
+  });
+  if (!okDel) return;
+  m.removing = '*';
+  renderGroupModsList();
+  try {
+    const r = await api.groups.removeAllMods(m.gid, m.wid);
+    const removed = Number((r && r.removed) || 0);
+    const failed = Array.isArray(r && r.failed) ? r.failed : [];
+    const msg = `Удалено модов: ${removed}` + (failed.length ? ` · не удалось: ${failed.length}` : '');
+    if (r && r.relayError) toast(`${msg}. Группа не получила уведомление: ${r.relayError}`, 'warn', 7500);
+    else toast(msg, failed.length ? 'warn' : 'success', 4200);
+  } catch (e) {
+    toast('Не удалось удалить моды: ' + (e.message || e), 'error', 7000);
+  }
+  m.removing = '';
+  await refreshGroupMods();
+  await loadGroups(true);
 }
 
 async function searchGroupMods() {
@@ -9825,6 +9959,7 @@ async function installGroupMod(idx) {
     toast(`Мод «${h.title}» добавлен в мир${nm ? ' (' + nm + ')' : ''} — у остальных участников он докачается автоматически`, 'success', 6500);
     m.installing = '';
     renderGroupModResults();
+    await refreshGroupMods();
     await loadGroups(true);
   } catch (e) {
     m.installing = '';
@@ -9987,7 +10122,34 @@ function bindGroups() {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendGroupChat(); }
   });
 
-  on('#groupWorlds', 'click', (e) => {
+  on('#groupWorlds', 'click', async (e) => {
+    const un = e.target.closest('[data-gw-unmod]');
+    if (un) {
+      e.preventDefault();
+      e.stopPropagation();
+      const card0 = un.closest('[data-wid]');
+      if (!card0) return;
+      const fn = un.dataset.gwUnmod || '';
+      if (!fn) return;
+      const name = un.dataset.gwUnmodTitle || fn;
+      const okDel = await uiConfirm({
+        title: 'Удалить мод из мира?',
+        text: `Мод «${name}» будет убран из сборки мира.`,
+        note: 'Файл перемещается в корзину. У остальных участников мод удалится автоматически при синхронизации.',
+        confirmText: 'Удалить мод',
+        icon: 'trash',
+      });
+      if (!okDel) return;
+      try {
+        const r = await api.groups.removeMod(card0.dataset.gid, card0.dataset.wid, fn);
+        if (r && r.relayError) toast(`Мод «${name}» удалён локально, но группа не получила уведомление: ${r.relayError}`, 'warn', 7000);
+        else toast(`Мод удалён из мира: ${name}`, 'success', 3600);
+      } catch (err) {
+        toast('Не удалось удалить мод: ' + (err.message || err), 'error', 7000);
+      }
+      await loadGroups(true);
+      return;
+    }
     const btn = e.target.closest('[data-gw-action]');
     if (!btn || btn.disabled) return;
     const card = btn.closest('[data-wid]');
@@ -10044,6 +10206,15 @@ function bindGroups() {
     const btn = e.target.closest('[data-gm-install]');
     if (!btn || btn.disabled) return;
     installGroupMod(Number(btn.dataset.gmInstall));
+  });
+  on('#groupModCurrent', 'click', (e) => {
+    const btn = e.target.closest('[data-gm-remove]');
+    if (!btn || btn.disabled) return;
+    removeGroupMod(btn.dataset.gmRemove, btn.dataset.gmRemoveTitle || '');
+  });
+  on('#btnGroupModsClear', 'click', () => {
+    if (state.groups.mod && state.groups.mod.removing) return;
+    removeAllGroupMods();
   });
 }
 

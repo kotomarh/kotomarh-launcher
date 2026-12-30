@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('api', {
     importUrls: (urls) => invoke('mods:importUrls', urls),
     toggle: (fileName) => invoke('mods:toggle', fileName),
     remove: (fileName) => invoke('mods:delete', fileName),
+    removeAll: () => invoke('mods:deleteAll'),
   },
   modpacks: {
     search: (args) => invoke('modpacks:search', args || {}),
@@ -168,6 +169,9 @@ contextBridge.exposeInMainWorld('api', {
     syncWorld: (gid, wid) => invoke('groups:syncWorld', gid, wid),
     startServer: (gid, wid, opts) => invoke('groups:startServer', gid, wid, opts || {}),
     installMod: (gid, wid, opts) => invoke('groups:installMod', gid, wid, opts || {}),
+    listMods: (gid, wid) => invoke('groups:listMods', gid, wid),
+    removeMod: (gid, wid, fileName) => invoke('groups:removeMod', gid, wid, fileName),
+    removeAllMods: (gid, wid) => invoke('groups:removeAllMods', gid, wid),
   },
   radmin: {
     scan: () => invoke('radmin:scan'),
