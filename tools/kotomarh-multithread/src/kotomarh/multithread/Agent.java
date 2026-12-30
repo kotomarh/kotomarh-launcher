@@ -38,7 +38,16 @@ import java.util.jar.JarFile;
  * mixin-моды под конкретную версию и маппинги).
  */
 public final class Agent {
-    public static final String VERSION = "1.2.0";
+    public static final String VERSION = "1.3.0";
+
+    /**
+     * Ключ в System.getProperties(), под которым лежит Supplier<String> со строкой для F3.
+     * Трансформированный класс Minecraft не ссылается на классы агента напрямую: его
+     * загрузчик (TransformingClassLoader / ModuleClassLoader) их не видит. Он читает
+     * только JDK-объект Supplier через System.getProperties(), поэтому F3 работает
+     * при любой изоляции загрузчиков.
+     */
+    static final String F3_LINE_KEY = "kotomarh.multithread.f3LineSupplier";
 
     private static final String P_PREFIX = "kotomarh.multithread.";
     private static final String P_THREADS = P_PREFIX + "threads";
@@ -135,6 +144,7 @@ public final class Agent {
 
         if (inst != null) {
             try {
+                System.getProperties().put(F3_LINE_KEY, new DebugLineSupplier());
                 inst.addTransformer(new DebugOverlayTransformer(), false);
             } catch (Throwable t) {
                 appendLine("F3: не удалось зарегистрировать трансформер: " + t.getClass().getSimpleName() + (t.getMessage() == null ? "" : ": " + t.getMessage()));
@@ -147,28 +157,19 @@ public final class Agent {
     // ---------- Строка в F3 ----------
 
     /**
-     * Вызывается из метода отладки Minecraft (F3) перед возвратом списка строк.
-     * Строка пересчитывается на каждый вызов, поэтому показывает текущее состояние.
+     * Прокси для F3: объект создаётся загрузчиком агента, а трансформированный класс
+     * Minecraft вызывает get() через JDK-интерфейс java.util.function.Supplier.
+     * Так трансформированный класс не ссылается на классы агента и не падает с
+     * NoClassDefFoundError при изолированном загрузчике NeoForge/Forge/Fabric.
      */
-    public static void addDebugLine(List<String> lines) {
-        if (lines == null) return;
-        try {
-            String line = buildDebugLine();
-            String prefix = "Kotomarh Multithread:";
-            for (int i = lines.size() - 1; i >= 0; i--) {
-                String s = lines.get(i);
-                if (s != null && s.startsWith(prefix)) {
-                    try {
-                        lines.set(i, line);
-                    } catch (Throwable ignored) {
-                        lines.add(line);
-                    }
-                    return;
-                }
+    private static final class DebugLineSupplier implements java.util.function.Supplier<String> {
+        @Override
+        public String get() {
+            try {
+                return buildDebugLine();
+            } catch (Throwable t) {
+                return "Kotomarh Multithread: нет данных";
             }
-            lines.add(line);
-        } catch (Throwable ignored) {
-            // Строка F3 никогда не должна ломать игру.
         }
     }
 

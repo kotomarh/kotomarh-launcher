@@ -11,6 +11,7 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 
 /**
  * Добавляет строку Kotomarh Multithread в отладочный экран F3 Minecraft.
@@ -19,14 +20,15 @@ import org.objectweb.asm.tree.MethodNode;
  * берётся класс, в константах которого есть строка "Java: ", а в нём — метод
  * с возвращаемым типом java.util.List, который собирает список строк отладки
  * (содержит "Java: " и, как правило, "CPU: "). Перед каждым ARETURN такого
- * метода добавляется вызов Agent.addDebugLine(List), который дописывает одну
- * живую строку с текущими потоками. Метод вызывается при каждой отрисовке F3,
- * поэтому цифры в строке обновляются в реальном времени.
+ * метода добавляется код, который берёт Supplier<String> из System.getProperties()
+ * и дописывает его живую строку в список. Трансформированный класс Minecraft
+ * ссылается ТОЛЬКО на классы JDK (System, Properties, Supplier, List), а не на
+ * классы агента: иначе изолированный загрузчик NeoForge/Forge/Fabric не находит
+ * kotomarh.multithread.Agent и игра падает с NoClassDefFoundError при нажатии F3.
+ * Метод вызывается при каждой отрисовке F3, поэтому цифры обновляются в реальном времени.
  */
 final class DebugOverlayTransformer implements ClassFileTransformer {
-    private static final String AGENT_OWNER = "kotomarh/multithread/Agent";
-    private static final String ADD_METHOD = "addDebugLine";
-    private static final String ADD_DESC = "(Ljava/util/List;)V";
+    private static final String F3_LINE_KEY = Agent.F3_LINE_KEY;
     private static final String JAVA_PREFIX = "Java: ";
     private static final byte[] JAVA_PREFIX_BYTES = new byte[] {'J', 'a', 'v', 'a', ':', ' '};
 
@@ -78,9 +80,19 @@ final class DebugOverlayTransformer implements ClassFileTransformer {
             for (AbstractInsnNode insn = best.instructions.getFirst(); insn != null; insn = insn.getNext()) {
                 if (insn.getOpcode() != Opcodes.ARETURN) continue;
                 // Список уже лежит на стеке (возвращаемое значение). Дублируем его,
-                // передаём в Agent.addDebugLine(List) и возвращаем как обычно.
+                // получаем Supplier<String> из системных свойств и добавляем строку:
+                // [List] -> [List, List] -> [List, List, Supplier] -> [List, List, String]
+                // -> List.add(String) -> [List, boolean] -> [List].
+                // Никаких ссылок на классы агента — только JDK.
                 best.instructions.insertBefore(insn, new InsnNode(Opcodes.DUP));
-                best.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, AGENT_OWNER, ADD_METHOD, ADD_DESC, false));
+                best.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/System", "getProperties", "()Ljava/util/Properties;", false));
+                best.instructions.insertBefore(insn, new LdcInsnNode(F3_LINE_KEY));
+                best.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/util/Properties", "get", "(Ljava/lang/Object;)Ljava/lang/Object;", false));
+                best.instructions.insertBefore(insn, new TypeInsnNode(Opcodes.CHECKCAST, "java/util/function/Supplier"));
+                best.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKEINTERFACE, "java/util/function/Supplier", "get", "()Ljava/lang/Object;", true));
+                best.instructions.insertBefore(insn, new TypeInsnNode(Opcodes.CHECKCAST, "java/lang/String"));
+                best.instructions.insertBefore(insn, new MethodInsnNode(Opcodes.INVOKEINTERFACE, "java/util/List", "add", "(Ljava/lang/Object;)Z", true));
+                best.instructions.insertBefore(insn, new InsnNode(Opcodes.POP));
                 patched++;
             }
             if (patched == 0) return null;
@@ -103,9 +115,7 @@ final class DebugOverlayTransformer implements ClassFileTransformer {
 
     private static boolean alreadyInjected(MethodNode mn) {
         for (AbstractInsnNode insn = mn.instructions.getFirst(); insn != null; insn = insn.getNext()) {
-            if (!(insn instanceof MethodInsnNode)) continue;
-            MethodInsnNode call = (MethodInsnNode) insn;
-            if (AGENT_OWNER.equals(call.owner) && ADD_METHOD.equals(call.name) && ADD_DESC.equals(call.desc)) return true;
+            if (insn instanceof LdcInsnNode && F3_LINE_KEY.equals(((LdcInsnNode) insn).cst)) return true;
         }
         return false;
     }

@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const ASM_VERSION = '9.7.1';
 const ROOT = __dirname;
 const REPO = path.resolve(ROOT, '..', '..');

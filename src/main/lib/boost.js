@@ -18,7 +18,7 @@ const { readJson, writeJson, ensureDir, nowStamp } = require('./util');
 // реально работает сейчас и сколько задач выполняется в пуле многопотока. Главный тик мира
 // Minecraft остаётся однопоточным — для параллельной генерации чанков нужны отдельные
 // mixin-моды под конкретную версию и маппинги.
-const AGENT_VERSION = '1.2.0';
+const AGENT_VERSION = '1.3.0';
 const AGENT_JAR = `KotomarhMultithread-${AGENT_VERSION}.jar`;
 const AGENT_DEST = 'kotomarh-multithread.jar';
 const agentJarSrc = path.join(__dirname, '..', 'assets', AGENT_JAR);
@@ -157,6 +157,47 @@ function readAgentState(instDir) {
   };
 }
 
+/**
+ * Перед запуском игры заменяет установленный jar агента на актуальный из лаунчера.
+ * Нужно, чтобы исправления агента (например, безопасная строка F3 без ссылок на классы
+ * агента из изолированного загрузчика NeoForge) применялись сразу после обновления
+ * лаунчера, даже если пользователь не нажимал «Включить многопоток» заново.
+ */
+function syncInstalledAgent(instDir) {
+  try {
+    const st = readAgentState(instDir);
+    if (!st.configExists || !st.jarExists || !fs.existsSync(agentJarSrc)) return st;
+    const ap = agentPaths(instDir);
+    let jarChanged = false;
+    try {
+      const src = fs.readFileSync(agentJarSrc);
+      const dst = fs.readFileSync(ap.jar);
+      jarChanged = !src.equals(dst);
+    } catch {
+      jarChanged = true;
+    }
+    let cfgChanged = false;
+    if (jarChanged) {
+      fs.copyFileSync(agentJarSrc, ap.jar);
+      cfgChanged = true;
+    }
+    if (String((st.config && st.config.version) || '') !== AGENT_VERSION) cfgChanged = true;
+    if (!cfgChanged) return st;
+    const cfg = {
+      ...(st.config || {}),
+      version: AGENT_VERSION,
+      jar: AGENT_DEST,
+      updatedAt: Date.now(),
+    };
+    // Строго UTF-8 без BOM.
+    fs.writeFileSync(ap.config, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+    bus.emit('mods:changed');
+    return readAgentState(instDir);
+  } catch {
+    return readAgentState(instDir);
+  }
+}
+
 // Вызывается при запуске игры: возвращает параметры -javaagent, если наш мод включён для сборки.
 function agentLaunchOptions(instDir) {
   if (!instDir) return null;
@@ -167,6 +208,7 @@ function agentLaunchOptions(instDir) {
     return null;
   }
   if (!st.enabled) return null;
+  st = syncInstalledAgent(instDir);
   let threads = st.threads > 0 ? Math.round(st.threads) : defaultThreads();
   threads = Math.max(1, Math.min(32, threads));
   return { jarPath: agentPaths(instDir).jar, threads };
