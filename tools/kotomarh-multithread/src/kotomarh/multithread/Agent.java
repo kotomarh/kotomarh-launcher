@@ -2,7 +2,6 @@ package kotomarh.multithread;
 
 import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
-import java.lang.management.ManagementFactory;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -30,7 +29,8 @@ import java.util.jar.JarFile;
  *  - задаёт число рабочих потоков ForkJoinPool.commonPool() и virtual-thread планировщика (Java 21+);
  *  - подменяет фабрику потоков commonPool на именованные потоки с чуть повышенным приоритетом;
  *  - аккуратно повышает приоритеты главных потоков игры и понижает приоритеты сетевых/фоновых;
- *  - добавляет в экран F3 Minecraft строку Kotomarh Multithread с живым числом работающих потоков;
+ *  - добавляет в экран F3 Minecraft строку Kotomarh Multithread: сколько потоков JVM
+ *    реально работает сейчас и сколько задач выполняется в пуле многопотока;
  *  - пишет короткий отчёт в <logDir>/logs/kotomarh-multithread.log.
  *
  * Честное ограничение: главный тик мира Minecraft остаётся однопоточным. Агент настраивает
@@ -38,7 +38,7 @@ import java.util.jar.JarFile;
  * mixin-моды под конкретную версию и маппинги).
  */
 public final class Agent {
-    public static final String VERSION = "1.1.0";
+    public static final String VERSION = "1.2.0";
 
     private static final String P_PREFIX = "kotomarh.multithread.";
     private static final String P_THREADS = P_PREFIX + "threads";
@@ -131,6 +131,7 @@ public final class Agent {
         appendLine("Настройка приоритетов потоков: " + (priorityTuning ? "включена" : "выключена"));
         appendLine("Примечание: главный тик мира Minecraft остаётся однопоточным; агент настраивает параллелизм JVM и приоритеты потоков.");
         appendLine("F3-строка Kotomarh Multithread: " + (inst != null ? "включена (класс отладки определяется автоматически по строкам Java:/CPU:, без привязки к версии и загрузчику)" : "недоступна (нет Instrumentation)"));
+        appendLine("F3-пояснение: «работает X из Y потоков» — потоки JVM в состоянии RUNNABLE прямо сейчас; «пул: A из N» — активные задачи ForkJoinPool.commonPool() из настроенных N. Загрузка чанков в Minecraft идёт своими потоками игры, а не через commonPool, поэтому пул может показывать 0.");
 
         if (inst != null) {
             try {
@@ -173,13 +174,11 @@ public final class Agent {
 
     private static String buildDebugLine() {
         int active = -1;
-        int poolSize = -1;
         int parallelism = -1;
         try {
             ForkJoinPool pool = ForkJoinPool.commonPool();
             if (pool != null) {
                 active = pool.getActiveThreadCount();
-                poolSize = pool.getPoolSize();
                 parallelism = pool.getParallelism();
             }
         } catch (Throwable ignored) {
@@ -188,33 +187,54 @@ public final class Agent {
         int configured = parallelism > 0 ? parallelism : readIntProperty(P_PREFIX + "appliedThreads", 0);
         if (configured <= 0) configured = readIntProperty(P_THREADS, 0);
 
-        int jvmThreads = -1;
-        try {
-            jvmThreads = ManagementFactory.getThreadMXBean().getThreadCount();
-        } catch (Throwable ignored) {
-        }
+        int[] counts = countJvmThreads();
+        int working = counts[0];
+        int total = counts[1];
 
         StringBuilder sb = new StringBuilder(96);
         sb.append("Kotomarh Multithread: ");
-        if (active >= 0 && configured > 0) {
-            sb.append("работает ").append(active).append(" из ").append(configured).append(" потоков");
-        } else if (configured > 0) {
-            sb.append("настроено ").append(configured).append(" потоков");
+        if (total > 0) {
+            sb.append("работает ").append(working).append(" из ").append(total).append(" потоков");
         } else {
-            sb.append("потоки не настроены");
+            sb.append("не удалось посчитать потоки");
         }
-        boolean hasDetails = false;
-        if (poolSize >= 0) {
-            sb.append(" (воркеров: ").append(poolSize);
-            hasDetails = true;
+        if (active >= 0 && configured > 0) {
+            sb.append(" (пул: ").append(active).append(" из ").append(configured).append(')');
+        } else if (configured > 0) {
+            sb.append(" (настроено ").append(configured).append(" потоков)");
         }
-        if (jvmThreads >= 0) {
-            sb.append(hasDetails ? ", " : " (");
-            sb.append("потоков JVM: ").append(jvmThreads);
-            hasDetails = true;
-        }
-        if (hasDetails) sb.append(')');
         return sb.toString();
+    }
+
+    /** Возвращает [сколько потоков JVM сейчас реально выполняется (RUNNABLE), всего живых потоков]. */
+    private static int[] countJvmThreads() {
+        int working = 0;
+        int total = 0;
+        try {
+            ThreadGroup root = Thread.currentThread().getThreadGroup();
+            if (root != null) {
+                while (root.getParent() != null) root = root.getParent();
+                Thread[] threads = new Thread[Math.max(16, root.activeCount() + 16)];
+                int count = root.enumerate(threads, true);
+                for (int attempt = 0; attempt < 4 && count == threads.length; attempt++) {
+                    threads = new Thread[threads.length * 2];
+                    count = root.enumerate(threads, true);
+                }
+                for (int i = 0; i < count; i++) {
+                    Thread t = threads[i];
+                    if (t == null || !t.isAlive()) continue;
+                    total++;
+                    try {
+                        String name = t.getName();
+                        if (name != null && name.startsWith("Kotomarh-Multithread")) continue;
+                        if (t.getState() == Thread.State.RUNNABLE) working++;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new int[] { working, total };
     }
 
     private static int readIntProperty(String key, int fallback) {

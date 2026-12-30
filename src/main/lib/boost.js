@@ -14,10 +14,11 @@ const { readJson, writeJson, ensureDir, nowStamp } = require('./util');
 // Это универсальный Java-агент: лаунчер подключает его через -javaagent и не кладёт в mods/,
 // поэтому он работает на любой версии Minecraft и с любым ядром (vanilla, Fabric, Forge, NeoForge).
 // Агент настраивает рабочие потоки JVM (ForkJoinPool, планировщик виртуальных потоков Java 21+)
-// и приоритеты потоков, а в экран F3 добавляет строку Kotomarh Multithread с текущим числом
-// работающих потоков. Главный тик мира Minecraft остаётся однопоточным — для параллельной
-// генерации чанков нужны отдельные mixin-моды под конкретную версию и маппинги.
-const AGENT_VERSION = '1.1.0';
+// и приоритеты потоков, а в экран F3 добавляет строку Kotomarh Multithread: сколько потоков JVM
+// реально работает сейчас и сколько задач выполняется в пуле многопотока. Главный тик мира
+// Minecraft остаётся однопоточным — для параллельной генерации чанков нужны отдельные
+// mixin-моды под конкретную версию и маппинги.
+const AGENT_VERSION = '1.2.0';
 const AGENT_JAR = `KotomarhMultithread-${AGENT_VERSION}.jar`;
 const AGENT_DEST = 'kotomarh-multithread.jar';
 const agentJarSrc = path.join(__dirname, '..', 'assets', AGENT_JAR);
