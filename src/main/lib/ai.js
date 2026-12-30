@@ -295,10 +295,38 @@ function emit(evt) {
 
 function failMessage(msg) {
   const m = String(msg || 'Неизвестная ошибка');
-  if (/free-limit|Free usage limit|usage limit|quota|429/i.test(m)) {
-    return `Лимит бесплатного ИИ исчерпан. Подождите немного или подключите другого провайдера в OpenCode.\n\nТехнический ответ: ${m}`;
+  if (/free-limit|Free usage limit|usage limit|quota|429|rate.?limit|too many requests|model.*(not found|unavailable)|no (providers|endpoints)/i.test(m)) {
+    return `Бесплатные модели ИИ сейчас недоступны: похоже, они упёрлись в лимит или временно не отвечают. Подождите пару минут и попробуйте снова — лаунчер сам перебирает несколько бесплатных моделей. При желании можно подключить своего провайдера в OpenCode.\n\nТехнический ответ: ${m}`;
   }
   return m;
+}
+
+// Бесплатные модели OpenCode Zen, доступные без регистрации и ключей.
+// Лаунчер сам передаёт модель в CLI (иначе на чистой установке выбирается
+// big-pickle, который у многих сразу упирается в лимит) и перебирает
+// следующие, если текущая недоступна.
+const AI_FREE_MODELS = [
+  'opencode/deepseek-v4.1-flash-free',
+  'opencode/mimo-v2.6-flash-free',
+  'opencode/nemotron-3.5-lightning-free',
+  'opencode/hy4-flash-free',
+];
+
+function modelCandidates() {
+  let custom = '';
+  try { custom = String(settings.getSettings().aiModel || '').trim(); } catch {}
+  const envModel = String(process.env.KOTOMARH_AI_MODEL || '').trim();
+  const list = [];
+  for (const m of [custom, envModel, ...AI_FREE_MODELS]) {
+    const s = String(m || '').trim();
+    if (s && !list.includes(s)) list.push(s);
+  }
+  return list.slice(0, 4);
+}
+
+function shortModelName(model) {
+  const s = String(model || '').split('/').pop() || String(model || '');
+  return s.replace(/-free$/i, '');
 }
 
 function buildPreamble() {
@@ -434,12 +462,11 @@ async function send(text) {
   }
 
   const prompt = isNewSession ? buildPreamble() + msg : msg;
-  const args = ['run', '--format', 'json', '--auto', '--session', sessionId, '--title', 'Kotomarh Launcher', prompt];
+  const models = modelCandidates();
 
   emit({ type: 'start' });
   await new Promise((resolve) => {
     let settled = false;
-    let stderrTail = '';
     const finish = (payload) => {
       if (settled) return;
       settled = true;
@@ -472,77 +499,129 @@ async function send(text) {
       resolve();
     };
 
-    let proc;
-    try {
-      proc = spawn(cli, args, { cwd: inst, windowsHide: true, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (e) {
-      finish({ error: e.message });
-      return;
-    }
-    child = proc;
+    const runAttempt = (model, modelIndex) => new Promise((attemptDone) => {
+      if (!current) { attemptDone({ code: -1, launchError: 'Запрос отменён' }); return; }
+      current.text = '';
+      current.blocks = new Map();
+      current.tools = [];
+      current.errors = [];
+      let stderrTail = '';
+      let done = false;
+      const finishAttempt = (res) => {
+        if (done) return;
+        done = true;
+        attemptDone({ ...res, stderrTail });
+      };
+      const args = [
+        'run', '--format', 'json', '--auto', '--standalone',
+        '--model', model,
+        '--session', sessionId,
+        '--title', 'Kotomarh Launcher',
+        prompt,
+      ];
 
-    const rl = readline.createInterface({ input: proc.stdout });
-    rl.on('line', (line) => {
-      const s = line.trim();
-      if (!s || s[0] !== '{') return;
-      let evt;
-      try { evt = JSON.parse(s); } catch { return; }
-      if (!current) return;
+      let proc;
       try {
-        if (evt.sessionID) current.sessionId = evt.sessionID;
-        const p = textFromEvent(evt);
-        if (p) {
-          const id = p.id || 'main';
-          current.blocks.set(id, p.text);
-          current.text = [...current.blocks.values()].join('\n\n').trim();
-          emit({ type: 'text', id, text: p.text });
-          return;
-        }
-        const tool = toolFromEvent(evt);
-        if (tool) {
-          const prev = current.tools.find((t) => t.id === tool.id);
-          if (prev) Object.assign(prev, tool);
-          else current.tools.push(tool);
-          emit({ type: 'tool', ...tool });
-          return;
-        }
-        if (evt.type === 'error') {
-          const m = getErrorFromEvent(evt);
-          current.errors.push(m);
-          emit({ type: 'notice', text: failMessage(m) });
-        }
-      } catch {}
-    });
-
-    proc.stderr.on('data', (d) => {
-      const chunk = d.toString('utf8');
-      stderrTail = (stderrTail + chunk).slice(-4000);
-    });
-
-    proc.on('error', (err) => {
-      finish({ error: `Не удалось запустить ИИ (${cli}): ${err.message}` });
-    });
-
-    proc.on('close', (code, signal) => {
-      if (!current) return;
-      if (stopped) {
-        const t = current.text ? current.text + '\n\n⏹ Остановлено.' : '⏹ Остановлено.';
-        finish({ text: t });
+        proc = spawn(cli, args, { cwd: inst, windowsHide: true, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (e) {
+        finishAttempt({ code: -1, launchError: e.message });
         return;
       }
-      if (code === 0) {
-        if (current.errors.length && !current.text) finish({ error: current.errors.join('\n') });
-        else finish({});
-      } else {
-        const err = current.errors.length ? current.errors.join('\n') : (stderrTail.trim().split(/\r?\n/).slice(-3).join('\n') || `ИИ завершился с кодом ${code}`);
-        if (current.text) {
-          // Часть ответа уже пришла — покажем её и добавим ошибку
-          current.text += `\n\n⚠️ ${failMessage(err)}`;
-          finish({});
+      child = proc;
+      const isLastModel = modelIndex >= models.length - 1;
+
+      const rl = readline.createInterface({ input: proc.stdout });
+      rl.on('line', (line) => {
+        const s = line.trim();
+        if (!s || s[0] !== '{') return;
+        let evt;
+        try { evt = JSON.parse(s); } catch { return; }
+        if (!current) return;
+        try {
+          if (evt.sessionID) current.sessionId = evt.sessionID;
+          const p = textFromEvent(evt);
+          if (p) {
+            const id = p.id || 'main';
+            current.blocks.set(id, p.text);
+            current.text = [...current.blocks.values()].join('\n\n').trim();
+            emit({ type: 'text', id, text: p.text });
+            return;
+          }
+          const tool = toolFromEvent(evt);
+          if (tool) {
+            const prev = current.tools.find((t) => t.id === tool.id);
+            if (prev) Object.assign(prev, tool);
+            else current.tools.push(tool);
+            emit({ type: 'tool', ...tool });
+            return;
+          }
+          if (evt.type === 'error') {
+            const m = getErrorFromEvent(evt);
+            current.errors.push(m);
+            if (isLastModel) emit({ type: 'notice', text: failMessage(m) });
+          }
+        } catch {}
+      });
+
+      proc.stderr.on('data', (d) => {
+        const chunk = d.toString('utf8');
+        stderrTail = (stderrTail + chunk).slice(-4000);
+      });
+
+      proc.on('error', (err) => {
+        finishAttempt({ code: -1, launchError: `Не удалось запустить ИИ (${cli}): ${err.message}` });
+      });
+
+      proc.on('close', (code) => {
+        finishAttempt({ code });
+      });
+    });
+
+    (async () => {
+      let lastError = '';
+      let payload = null;
+      for (let i = 0; i < models.length; i++) {
+        if (stopped) break;
+        const model = models[i];
+        if (i > 0) {
+          emit({ type: 'status', text: `Модель ${shortModelName(models[i - 1])} недоступна — пробую ${shortModelName(model)}…` });
         } else {
-          finish({ error: err });
+          emit({ type: 'status', text: `Запрос к ${shortModelName(model)}…` });
+        }
+        const res = await runAttempt(model, i);
+        if (!current) return;
+        if (res.launchError) {
+          payload = { error: res.launchError };
+          break;
+        }
+        if (stopped) {
+          payload = { text: current.text ? current.text + '\n\n⏹ Остановлено.' : '⏹ Остановлено.' };
+          break;
+        }
+        const err = current.errors.length
+          ? current.errors.join('\n')
+          : (res.stderrTail.trim().split(/\r?\n/).slice(-3).join('\n') || (res.code !== 0 ? `ИИ завершился с кодом ${res.code}` : ''));
+        if (current.text) {
+          if (res.code !== 0 && err) current.text += `\n\n⚠️ ${failMessage(err)}`;
+          payload = {};
+          break;
+        }
+        if (res.code === 0 && !err) {
+          payload = {};
+          break;
+        }
+        lastError = err || `ИИ завершился с кодом ${res.code}`;
+        // Перед следующей моделью проверяем, не остановил ли пользователь запрос
+        if (stopped) {
+          payload = { text: '⏹ Остановлено.' };
+          break;
         }
       }
+      if (!payload) payload = stopped ? { text: '⏹ Остановлено.' } : { error: lastError || 'Не удалось получить ответ ИИ' };
+      if (!current) return;
+      finish(payload);
+    })().catch((e) => {
+      if (current) finish({ error: e && e.message ? e.message : String(e) });
     });
   });
   return { ok: true };

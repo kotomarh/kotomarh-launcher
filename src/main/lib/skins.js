@@ -11,8 +11,9 @@ const path = require('path');
 const crypto = require('crypto');
 const settings = require('./settings');
 const { readJson, writeJson, ensureDir, UA, hashBuffer } = require('./util');
-const { encodePng, decodePng } = require('./skins-png');
+const { encodePng } = require('./skins-png');
 const { generateSkin } = require('./skins-gen');
+const { normalizeImageToSkin, convertLegacySkin, generateNeuralSkin } = require('./skins-neural');
 
 const CSL_PROJECT_ID = 'idMHQ4n2';
 const CSL_SLUG = 'customskinloader';
@@ -59,73 +60,18 @@ function newId(prefix) {
 }
 
 /**
- * Старый формат 64×32 → 64×64, как в Minecraft (SkinTextureDownloader.processLegacySkin):
- * правая рука/нога зеркально копируются в области левых конечностей, слой шляпы чистится
- * для «Notch-скинов», базовые слои становятся непрозрачными.
+ * Приводит PNG/JPEG/WebP к стандартному скину 64×64 RGBA:
+ *  - 64×64 и 64×32 (старый формат) — как есть;
+ *  - увеличенные UV-текстуры — уменьшаются;
+ *  - любой другой рисунок (арт, концепт, скриншот) — автоматически переносится на модель.
  */
-function convertLegacySkin(src) {
-  const out = new Uint8Array(64 * 64 * 4);
-  out.set(src.subarray(0, 64 * 32 * 4));
-  // Смещения dx/dy относительны исходной точке (sx, sy), столбцы отражаются зеркально.
-  const copyMirror = (sx, sy, dx, dy, w, h) => {
-    for (let row = 0; row < h; row++) {
-      for (let col = 0; col < w; col++) {
-        const si = ((sy + row) * 64 + (sx + col)) * 4;
-        const di = ((sy + dy + row) * 64 + (sx + dx + (w - 1 - col))) * 4;
-        out[di] = out[si]; out[di + 1] = out[si + 1]; out[di + 2] = out[si + 2]; out[di + 3] = out[si + 3];
-      }
-    }
-  };
-  copyMirror(4, 16, 16, 32, 4, 4);
-  copyMirror(8, 16, 16, 32, 4, 4);
-  copyMirror(0, 20, 24, 32, 4, 12);
-  copyMirror(4, 20, 16, 32, 4, 12);
-  copyMirror(8, 20, 8, 32, 4, 12);
-  copyMirror(12, 20, 16, 32, 4, 12);
-  copyMirror(44, 16, -8, 32, 4, 4);
-  copyMirror(48, 16, -8, 32, 4, 4);
-  copyMirror(40, 20, 0, 32, 4, 12);
-  copyMirror(44, 20, -8, 32, 4, 12);
-  copyMirror(48, 20, -16, 32, 4, 12);
-  copyMirror(52, 20, -8, 32, 4, 12);
-  const setNoAlpha = (x0, y0, x1, y1) => {
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) out[(y * 64 + x) * 4 + 3] = 255;
-    }
-  };
-  setNoAlpha(0, 0, 32, 16);
-  // Notch transparency hack: если в области шляпы есть хоть один полупрозрачный пиксель — не трогаем.
-  let anyTranslucent = false;
-  for (let y = 0; y < 32 && !anyTranslucent; y++) {
-    for (let x = 32; x < 64; x++) {
-      if (out[(y * 64 + x) * 4 + 3] < 128) { anyTranslucent = true; break; }
-    }
-  }
-  if (!anyTranslucent) {
-    for (let y = 0; y < 32; y++) {
-      for (let x = 32; x < 64; x++) out[(y * 64 + x) * 4 + 3] = 0;
-    }
-  }
-  setNoAlpha(0, 16, 64, 32);
-  setNoAlpha(16, 48, 48, 64);
-  return out;
+function normalizeSkinImage(buf, opts = {}) {
+  return normalizeImageToSkin(buf, opts);
 }
 
-/** Приводит PNG к стандартному виду 64×64 RGBA (старые 64×32 полноценно конвертируются). */
-function normalizeSkinPng(buf) {
-  const img = decodePng(buf);
-  let data;
-  if (img.width === 64 && img.height === 64) {
-    data = img.data;
-  } else if (img.width === 64 && img.height === 32) {
-    data = convertLegacySkin(img.data);
-  } else {
-    throw new Error(`Нужен стандартный скин 64×64 (или старый 64×32), а этот — ${img.width}×${img.height}`);
-  }
-  let opaque = 0;
-  for (let i = 3; i < data.length; i += 4) if (data[i] > 8) opaque++;
-  if (opaque < 100) throw new Error('На картинке нет видимых пикселей');
-  return { data, width: 64, height: 64 };
+function normalizeSkinPng(buf, opts = {}) {
+  const res = normalizeImageToSkin(buf, opts);
+  return { data: res.data, width: 64, height: 64 };
 }
 
 /** Определяет модель по прозрачной колонке 54 у руки (как это делает игра). */
@@ -259,10 +205,22 @@ function library() {
   return { items, applied: lib.applied, csl: cslStatus(), dir: skinsDir(), nick: currentNick() };
 }
 
-function generate(opts = {}) {
+async function generate(opts = {}) {
   const prompt = String(opts.prompt || '').trim();
   if (!prompt) throw new Error('Опишите скин словами: образ, цвета, стиль');
-  const gen = generateSkin(prompt, { model: opts.model });
+  let gen = null;
+  let fallbackReason = '';
+  try {
+    gen = await generateNeuralSkin(prompt, { model: opts.model });
+  } catch (e) {
+    fallbackReason = e && e.message ? e.message : 'нейросеть недоступна';
+    try {
+      gen = generateSkin(prompt, { model: opts.model });
+    } catch (e2) {
+      throw new Error(`Не удалось сгенерировать скин: ${fallbackReason}; локальный генератор: ${e2.message}`);
+    }
+  }
+  const fallback = !!fallbackReason;
   const png = encodePng(64, 64, gen.data);
   const id = newId('g');
   const file = id + '.png';
@@ -277,24 +235,38 @@ function generate(opts = {}) {
     palette: gen.palette,
     file,
     createdAt: Date.now(),
+    engine: fallback ? 'local' : 'neural',
+    fallback,
   };
+  if (fallback) {
+    item.fallbackReason = fallbackReason;
+    item.note = `Нейросеть недоступна (${fallbackReason}) — скин нарисован локальным генератором.`;
+  }
   const lib = loadLibrary();
   lib.items.unshift(item);
   saveLibrary(lib);
   return { item: viewItem(item), library: library() };
 }
 
-function importBuffer(buf, rawName, source = 'imported', extra = {}) {
-  const { data } = normalizeSkinPng(buf);
+function importBuffer(buf, rawName, source = 'imported', extra = {}, opts = {}) {
+  const norm = normalizeImageToSkin(buf, opts);
+  const data = norm.data;
   const png = encodePng(64, 64, data);
   const model = detectModel(data);
   const id = newId('i');
   const file = id + '.png';
   fs.writeFileSync(path.join(skinsDir(), file), png);
-  const baseName = String(rawName || 'Скин').replace(/\.png$/i, '').trim().slice(0, 60) || 'Скин';
+  const cleanName = (s) => String(s || '').replace(/\.(png|jpe?g|webp)$/i, '').trim().slice(0, 60);
+  const baseName = cleanName(rawName) || 'Скин';
   const item = { id, name: baseName, model, source, file, createdAt: Date.now() };
+  if (norm.converted) {
+    item.autoConverted = true;
+    item.note = norm.note || 'Картинка автоматически превращена в скин 64×64';
+  } else if (norm.note) {
+    item.note = norm.note;
+  }
   if (extra && typeof extra === 'object') {
-    if (extra.title) item.name = String(extra.title).replace(/\.png$/i, '').trim().slice(0, 60) || baseName;
+    if (extra.title) item.name = cleanName(extra.title) || baseName;
     if (extra.slug) item.slug = String(extra.slug).slice(0, 120);
     if (extra.designer) item.designer = String(extra.designer).slice(0, 80);
     if (extra.url) item.url = String(extra.url).slice(0, 500);
@@ -311,10 +283,10 @@ async function importPaths(paths) {
   for (const p of list) {
     const name = path.basename(p);
     try {
-      if (!/\.png$/i.test(p)) throw new Error('Нужен файл .png (скин 64×64)');
+      if (!/\.(png|jpe?g|webp)$/i.test(p)) throw new Error('Нужен файл картинки: PNG, JPG или WebP (скин 64×64 или рисунок персонажа)');
       const buf = await fsp.readFile(p);
       const item = importBuffer(buf, name);
-      reports.push({ status: 'added', name, id: item.id, model: item.model });
+      reports.push({ status: 'added', name, id: item.id, model: item.model, converted: !!item.autoConverted, note: item.note || '' });
     } catch (e) {
       reports.push({ status: 'error', name, reason: e.message });
     }
@@ -663,6 +635,8 @@ module.exports = {
   saveLibrary,
   currentNick,
   normalizeSkinPng,
+  normalizeSkinImage,
+  convertLegacySkin,
   detectModel,
   renderHeadPng,
   headDataUrlFromPngFile,

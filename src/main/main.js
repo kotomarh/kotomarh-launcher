@@ -540,9 +540,12 @@ function registerIpc() {
   ipcMain.handle('skins:generate', wrap(async (args) => skins.generate(args || {})));
   ipcMain.handle('skins:pickFiles', wrap(async () => {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Выберите PNG-скины (64×64)',
+      title: 'Выберите скин или картинку персонажа (PNG, JPG, WebP)',
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Скин Minecraft (PNG)', extensions: ['png'] }],
+      filters: [
+        { name: 'Картинки (PNG, JPG, WebP)', extensions: ['png', 'jpg', 'jpeg', 'webp'] },
+        { name: 'Скин Minecraft (PNG)', extensions: ['png'] },
+      ],
       defaultPath: fs.existsSync(skins.skinsDir()) ? skins.skinsDir() : undefined,
     });
     return res.canceled ? [] : res.filePaths;

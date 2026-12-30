@@ -185,8 +185,8 @@ function navigate(page) {
       ot.textContent = 'Отпустите, чтобы добавить ресурс-паки';
       os.textContent = 'Архивы .zip попадут в resourcepacks';
     } else if (page === 'skins') {
-      ot.textContent = 'Отпустите PNG-скины';
-      os.textContent = 'Файлы 64×64 пополнят библиотеку скинов';
+      ot.textContent = 'Отпустите скин или картинку персонажа';
+      os.textContent = 'PNG, JPG или WebP: скин 64×64 или рисунок — лаунчер сам превратит его в скин';
     } else {
       ot.textContent = 'Отпустите, чтобы добавить файлы';
       os.textContent = 'Моды (.jar) → в mods, шейдеры и ресурс-паки (.zip) → в свои разделы';
@@ -4919,11 +4919,11 @@ function bindGlobal() {
         return;
       }
       if (paths.length < files.length) toast('У части файлов не удалось определить путь — они пропущены', 'warn');
-      // На странице скинов принимаем только PNG
+      // На странице скинов принимаем PNG, JPG и WebP (скины и картинки персонажей)
       if (state.page === 'skins') {
-        const pngs = paths.filter((p) => /\.png$/i.test(p));
-        if (pngs.length < paths.length) toast('На странице скинов принимаются только PNG-файлы скинов 64×64 — остальные пропущены', 'warn', 4500);
-        if (pngs.length) await importSkinPaths(pngs);
+        const images = paths.filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
+        if (images.length < paths.length) toast('На странице скинов принимаются PNG, JPG и WebP — остальные файлы пропущены', 'warn', 4500);
+        if (images.length) await importSkinPaths(images);
         return;
       }
       // На страницах шейдеров/ресурс-паков всё падает в свой раздел
@@ -4941,10 +4941,10 @@ function bindGlobal() {
       }
       const jars = paths.filter((p) => /\.jar$/i.test(p));
       const rest = paths.filter((p) => !/\.jar$/i.test(p));
-      const pngs = rest.filter((p) => /\.png$/i.test(p));
-      const packFiles = rest.filter((p) => !/\.png$/i.test(p));
+      const images = rest.filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
+      const packFiles = rest.filter((p) => !/\.(png|jpe?g|webp)$/i.test(p));
       if (jars.length) await importPaths(jars);
-      if (pngs.length) await importSkinPaths(pngs);
+      if (images.length) await importSkinPaths(images);
       if (packFiles.length) {
         // .zip: шейдер или ресурс-пак — вид определяется по содержимому архива
         const before = state.page;
@@ -8134,7 +8134,7 @@ function renderSkins() {
         <canvas class="skin-canvas" width="152" height="136" data-id="${esc(item.id)}" data-scale="4" data-gap="8"></canvas>
       </button>
       <div class="skin-name" title="${esc(nameTitle)}">${esc(item.name || 'Без названия')}</div>
-      <div class="skin-chips"><span class="chip">${esc(srcLabel)}</span><span class="chip ${item.model === 'slim' ? 'ok' : ''}">${item.model === 'slim' ? 'slim' : 'classic'}</span>${isApplied ? '<span class="chip ok">применён</span>' : ''}</div>
+      <div class="skin-chips"><span class="chip">${esc(srcLabel)}</span>${item.source === 'generated' ? `<span class="chip ${item.engine === 'local' ? '' : 'ok'}">${item.engine === 'local' ? 'локальный генератор' : 'нейросеть'}</span>` : ''}${item.autoConverted ? '<span class="chip">из картинки</span>' : ''}<span class="chip ${item.model === 'slim' ? 'ok' : ''}">${item.model === 'slim' ? 'slim' : 'classic'}</span>${isApplied ? '<span class="chip ok">применён</span>' : ''}</div>
       <div class="skin-actions">
         <button class="btn btn-sm ${isApplied ? 'btn-ghost' : 'btn-primary'}" data-skin-apply="${esc(item.id)}">${isApplied ? icon('check') + 'Применить снова' : 'Применить'}</button>
         <button class="icon-btn danger" data-skin-remove="${esc(item.id)}" title="Удалить скин из библиотеки">${icon('trash')}</button>
@@ -8169,7 +8169,7 @@ async function generateFromPrompt() {
   const btn = $('#btnSkinGenerate');
   const old = btn.innerHTML;
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner dark"></span>Рисую…';
+  btn.innerHTML = '<span class="spinner dark"></span>Рисую нейросетью…';
   try {
     const res = await api.skins.generate({ prompt, model: $('#skinModel').value || undefined });
     state.skins.library = res.library;
@@ -8177,7 +8177,11 @@ async function generateFromPrompt() {
     state.skins.previewItem = res.item;
     renderSkins();
     closeSkinGen();
-    toast(`Скин готов: ${res.item.name} — он выбран в предпросмотре`, 'success', 4200);
+    if (res.item.fallback) {
+      toast(`Нейросеть недоступна (${res.item.fallbackReason || 'нет связи'}) — скин нарисован локальным генератором. ${res.item.name} выбран в предпросмотре`, 'warn', 7000);
+    } else {
+      toast(`Скин сгенерирован нейросетью: ${res.item.name} — он выбран в предпросмотре`, 'success', 4200);
+    }
   } catch (e) {
     toast(e.message, 'error', 6500);
   } finally {
@@ -8214,15 +8218,19 @@ async function lookupSkinByNick() {
 
 async function importSkinPaths(paths) {
   const list = paths || [];
-  const pngs = list.filter((p) => /\.png$/i.test(p));
-  if (!pngs.length) { toast('Нужны PNG-файлы скинов 64×64', 'warn', 4200); return; }
-  if (pngs.length < list.length) toast('Не-PNG файлы пропущены: нужны PNG-файлы скинов 64×64', 'warn', 4200);
+  const files = list.filter((p) => /\.(png|jpe?g|webp)$/i.test(p));
+  if (!files.length) { toast('Нужны картинки PNG, JPG или WebP: скин 64×64 или рисунок персонажа', 'warn', 4600); return; }
+  if (files.length < list.length) toast('Неподдерживаемые файлы пропущены: нужны PNG, JPG или WebP', 'warn', 4200);
   try {
-    const res = await api.skins.importPaths(pngs);
+    const res = await api.skins.importPaths(files);
     const reports = res.reports || [];
     for (const r of reports) {
-      if (r.status === 'added') toast(`Скин добавлен: ${r.name}${r.model === 'slim' ? ' (slim)' : ''}`, 'success', 3000);
-      else toast(`Не добавлен «${r.name}»: ${r.reason || 'ошибка'}`, 'error', 7000);
+      if (r.status === 'added') {
+        const conv = r.converted ? ' · картинка автоматически превращена в скин' : '';
+        toast(`Скин добавлен: ${r.name}${r.model === 'slim' ? ' (slim)' : ''}${conv}`, 'success', r.converted ? 6200 : 3000);
+      } else {
+        toast(`Не добавлен «${r.name}»: ${r.reason || 'ошибка'}`, 'error', 7000);
+      }
     }
     state.skins.library = res.library;
     const added = reports.find((r) => r.status === 'added');

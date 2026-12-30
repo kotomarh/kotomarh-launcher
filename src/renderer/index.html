@@ -590,7 +590,7 @@
             <div class="ai-setup-icon"><svg class="ic"><use href="#i-sparkles"/></svg></div>
             <div class="ai-setup-body">
               <b id="aiSetupTitle">OpenCode не установлен</b>
-              <span class="muted" id="aiSetupText">Нейросеть в лаунчере работает через OpenCode — ИИ-движок, который лаунчер скачает с GitHub и установит сам. Один раз, около 130 МБ.</span>
+              <span class="muted" id="aiSetupText">Нейросеть в лаунчере работает через OpenCode — ИИ-движок, который лаунчер скачает с GitHub и установит сам. Один раз, около 130 МБ. Лаунчер сам выбирает бесплатную модель и переключается на запасную, если текущая занята.</span>
               <div class="ai-setup-progress hidden" id="aiSetupProgress">
                 <div class="ai-setup-bar"><div class="ai-setup-fill" id="aiSetupFill"></div></div>
                 <span class="ai-setup-progress-text" id="aiSetupProgressText">Скачиваю OpenCode…</span>
@@ -892,11 +892,11 @@
           <div class="skins-hero-info">
             <div class="eyebrow">Внешний вид</div>
             <h2 class="hero-title">Скины и плащи</h2>
-            <p class="hero-sub">Выберите скин из библиотеки или каталога, сгенерируйте по описанию, импортируйте PNG, найдите по нику или вставьте ссылку. Применение идёт через CustomSkinLoader: лаунчер сам установит и включит его в выбранной сборке (включая старые версии вроде 1.12.2), а скин подставится для вашего ника при входе в игру.</p>
+            <p class="hero-sub">Выберите скин из библиотеки или каталога, сгенерируйте по описанию нейросетью, импортируйте PNG/JPG/WebP (даже обычную картинку персонажа — лаунчер сам превратит её в скин), найдите по нику или вставьте ссылку. Применение идёт через CustomSkinLoader: лаунчер сам установит и включит его в выбранной сборке (включая старые версии вроде 1.12.2), а скин подставится для вашего ника при входе в игру.</p>
             <div class="skins-status" id="skinsStatus"></div>
             <div class="skins-hero-actions">
               <button class="btn btn-primary" id="btnOpenSkinGen"><svg class="ic"><use href="#i-wand"/></svg>Сгенерировать по описанию</button>
-              <button class="btn btn-ghost" id="btnSkinImport"><svg class="ic"><use href="#i-upload"/></svg>Импортировать PNG</button>
+              <button class="btn btn-ghost" id="btnSkinImport"><svg class="ic"><use href="#i-upload"/></svg>Импортировать скин</button>
             </div>
             <div class="skins-lookup-row">
               <input class="input" id="skinNickInput" maxlength="16" placeholder="Ник игрока (Mojang), например Notch" autocomplete="off" spellcheck="false">
@@ -930,7 +930,7 @@
               <input class="input" id="skinUrlInput" placeholder="Ссылка на скин: https://…/skin.png или страница скина" autocomplete="off" spellcheck="false">
               <button class="btn btn-ghost" id="btnSkinUrl"><svg class="ic"><use href="#i-link"/></svg>Скачать по ссылке</button>
             </div>
-            <p class="field-hint skins-url-hint">Прямая ссылка на PNG 64×64 (или 64×32), страница скина minecraftskins.net либо любая страница, где есть картинка скина. Файл попадёт в библиотеку.</p>
+            <p class="field-hint skins-url-hint">Прямая ссылка на PNG 64×64 (или 64×32), страница скина minecraftskins.net либо любая страница, где есть картинка скина. Файл попадёт в библиотеку. Импортировать можно и обычную картинку персонажа (PNG, JPG, WebP) или увеличенный скин — лаунчер сам приведёт её к формату 64×64.</p>
           </div>
         </div>
 
@@ -952,7 +952,7 @@
           <div class="skins-grid" id="skinsGrid"></div>
           <div class="empty hidden" id="skinsEmpty">
             <b>Библиотека пока пуста</b><br>
-            <span>Сгенерируйте скин по описанию, найдите по нику, вставьте ссылку или импортируйте PNG — он появится здесь.</span>
+            <span>Сгенерируйте скин по описанию нейросетью, найдите по нику, вставьте ссылку или импортируйте картинку PNG/JPG/WebP — скин появится здесь.</span>
           </div>
         </div>
       </section>
@@ -1021,7 +1021,7 @@
     <button class="icon-btn details-close" id="skinGenClose" title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
     <div class="eyebrow">Генератор скинов</div>
     <h2 class="skin-gen-title" id="skinGenTitle">Сгенерировать по описанию</h2>
-    <p class="field-hint">Опишите образ, цвета и стиль — генератор нарисует скин 64×64. Результат появится в предпросмотре и в библиотеке.</p>
+    <p class="field-hint">Опишите образ, цвета и стиль — нейросеть нарисует персонажа и лаунчер перенесёт его на модель скина 64×64. Результат появится в предпросмотре и в библиотеке.</p>
     <textarea class="input skins-prompt" id="skinPrompt" rows="4" maxlength="400" placeholder="Например: тёмный рыцарь в чёрной броне с алыми глазами, рыцарь в серебряной броне, красный дракон, кот в очках…"></textarea>
     <div class="row-gap skins-gen-row">
       <select class="select skins-select" id="skinModel" title="Модель рук">
@@ -1033,7 +1033,7 @@
     </div>
     <div class="skins-examples-label">Примеры — нажмите, чтобы сгенерировать:</div>
     <div class="skins-examples" id="skinPromptExamples"></div>
-    <p class="field-hint">Генератор алгоритмический, а не нейросеть: он разбирает ключевые слова (образ, цвета, стиль), подбирает палитру и рисует скин по UV-развёртке Minecraft 64×64. Чем конкретнее описание, тем точнее результат.</p>
+    <p class="field-hint">Скин рисует нейросеть FLUX по вашему описанию (нужен интернет, обычно 4–15 секунд), а лаунчер переносит персонажа на UV-развёртку Minecraft 64×64. Если нейросеть недоступна, скин нарисует запасной локальный генератор — об этом появится честное уведомление. Чем конкретнее описание, тем точнее результат.</p>
   </div>
 </div>
 
@@ -1243,7 +1243,7 @@
         <span class="opencode-icon"><svg class="ic"><use href="#i-sparkles"/></svg></span>
         <div class="opencode-head-text">
           <h3 class="opencode-title" id="opencodeTitle">Скачать OpenCode для нейросети?</h3>
-          <div class="opencode-text" id="opencodeText">В лаунчере есть ИИ-помощник: он правит сборку словами — ставит и выключает моды, чинит краши по логам, меняет конфиги. Чтобы нейросеть заработала, нужен <b>OpenCode</b> — официальный ИИ-движок, который лаунчер скачает с GitHub и установит сам.</div>
+          <div class="opencode-text" id="opencodeText">В лаунчере есть ИИ-помощник: он правит сборку словами — ставит и выключает моды, чинит краши по логам, меняет конфиги. Чтобы нейросеть заработала, нужен <b>OpenCode</b> — официальный ИИ-движок, который лаунчер скачает с GitHub и установит сам. Регистрация и ключи не нужны: лаунчер сам подставит бесплатную модель и переберёт запасные, если она занята.</div>
         </div>
       </div>
       <div class="opencode-points">

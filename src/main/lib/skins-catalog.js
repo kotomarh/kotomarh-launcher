@@ -254,13 +254,17 @@ async function importFromUrl(rawUrl) {
   }
 
   const { buf, contentType, finalUrl } = await downloadBuffer(input, { referer: SITE + '/' });
-  if (isPng(buf)) {
+  const isImage = isPng(buf)
+    || (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff)
+    || (buf.length > 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP')
+    || /^image\/(png|jpe?g|webp)/i.test(contentType);
+  if (isImage) {
     const site2 = siteSlugFromUrl(finalUrl);
     const extra = site2 && site2.slug
       ? { slug: site2.slug, title: site2.slug.replace(/[-_]+/g, ' '), url: finalUrl }
       : { url: finalUrl };
     const item = skins.importBuffer(buf, nameFromUrl(finalUrl), 'imported', extra);
-    return { item, library: skins.library(), already: false, via: 'png' };
+    return { item, library: skins.library(), already: false, via: isPng(buf) ? 'png' : 'image' };
   }
 
   // Не PNG: возможно, это HTML-страница со скином
