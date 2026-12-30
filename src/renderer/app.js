@@ -1781,7 +1781,7 @@ function renderHomeBoost() {
   const sub = $('#statBoostSub');
   const b = state.boost;
   if (!b) {
-    text.textContent = 'Kotomarh Multithread настраивает рабочие потоки JVM для любой версии, а нужные оптимизации лаунчер подбирает сам. Один клик — и всё готово.';
+    text.textContent = 'Kotomarh Multithread настраивает рабочие потоки JVM для любой версии и показывает их в F3, а нужные оптимизации лаунчер подбирает сам. Один клик — и всё готово.';
     return;
   }
   const missing = Math.max(0, b.total - b.installedCount);
@@ -2482,7 +2482,7 @@ function applyDynamicTexts() {
   }
   const bd = $('#boostDesc');
   if (bd) {
-    bd.textContent = `Kotomarh Multithread — наш универсальный мод многопотока: настраивает рабочие потоки JVM для любой версии Minecraft и любого ядра. Оптимизации лаунчер подберёт сам ${c.ok ? 'под ' + short : 'под вашу сборку'} и пропустит то, чего для неё нет.`;
+    bd.textContent = `Kotomarh Multithread — наш универсальный мод многопотока: настраивает рабочие потоки JVM для любой версии Minecraft и любого ядра, а в экране F3 показывает строку «Kotomarh Multithread» с живым числом работающих потоков. Оптимизации лаунчер подберёт сам ${c.ok ? 'под ' + short : 'под вашу сборку'} и пропустит то, чего для неё нет.`;
   }
   // Стартовые подписи каталогов, пока результаты ещё не загружены
   const ctx = { mc: c.mc, loader: c.loaderKey };

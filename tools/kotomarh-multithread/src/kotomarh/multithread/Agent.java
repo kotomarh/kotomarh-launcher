@@ -2,6 +2,7 @@ package kotomarh.multithread;
 
 import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,8 +12,10 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarFile;
 
@@ -27,6 +30,7 @@ import java.util.jar.JarFile;
  *  - задаёт число рабочих потоков ForkJoinPool.commonPool() и virtual-thread планировщика (Java 21+);
  *  - подменяет фабрику потоков commonPool на именованные потоки с чуть повышенным приоритетом;
  *  - аккуратно повышает приоритеты главных потоков игры и понижает приоритеты сетевых/фоновых;
+ *  - добавляет в экран F3 Minecraft строку Kotomarh Multithread с живым числом работающих потоков;
  *  - пишет короткий отчёт в <logDir>/logs/kotomarh-multithread.log.
  *
  * Честное ограничение: главный тик мира Minecraft остаётся однопоточным. Агент настраивает
@@ -34,7 +38,7 @@ import java.util.jar.JarFile;
  * mixin-моды под конкретную версию и маппинги).
  */
 public final class Agent {
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
 
     private static final String P_PREFIX = "kotomarh.multithread.";
     private static final String P_THREADS = P_PREFIX + "threads";
@@ -126,8 +130,101 @@ public final class Agent {
         appendCommonPoolStats();
         appendLine("Настройка приоритетов потоков: " + (priorityTuning ? "включена" : "выключена"));
         appendLine("Примечание: главный тик мира Minecraft остаётся однопоточным; агент настраивает параллелизм JVM и приоритеты потоков.");
+        appendLine("F3-строка Kotomarh Multithread: " + (inst != null ? "включена (класс отладки определяется автоматически по строкам Java:/CPU:, без привязки к версии и загрузчику)" : "недоступна (нет Instrumentation)"));
+
+        if (inst != null) {
+            try {
+                inst.addTransformer(new DebugOverlayTransformer(), false);
+            } catch (Throwable t) {
+                appendLine("F3: не удалось зарегистрировать трансформер: " + t.getClass().getSimpleName() + (t.getMessage() == null ? "" : ": " + t.getMessage()));
+            }
+        }
 
         if (priorityTuning) startPriorityWatcher();
+    }
+
+    // ---------- Строка в F3 ----------
+
+    /**
+     * Вызывается из метода отладки Minecraft (F3) перед возвратом списка строк.
+     * Строка пересчитывается на каждый вызов, поэтому показывает текущее состояние.
+     */
+    public static void addDebugLine(List<String> lines) {
+        if (lines == null) return;
+        try {
+            String line = buildDebugLine();
+            String prefix = "Kotomarh Multithread:";
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String s = lines.get(i);
+                if (s != null && s.startsWith(prefix)) {
+                    try {
+                        lines.set(i, line);
+                    } catch (Throwable ignored) {
+                        lines.add(line);
+                    }
+                    return;
+                }
+            }
+            lines.add(line);
+        } catch (Throwable ignored) {
+            // Строка F3 никогда не должна ломать игру.
+        }
+    }
+
+    private static String buildDebugLine() {
+        int active = -1;
+        int poolSize = -1;
+        int parallelism = -1;
+        try {
+            ForkJoinPool pool = ForkJoinPool.commonPool();
+            if (pool != null) {
+                active = pool.getActiveThreadCount();
+                poolSize = pool.getPoolSize();
+                parallelism = pool.getParallelism();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        int configured = parallelism > 0 ? parallelism : readIntProperty(P_PREFIX + "appliedThreads", 0);
+        if (configured <= 0) configured = readIntProperty(P_THREADS, 0);
+
+        int jvmThreads = -1;
+        try {
+            jvmThreads = ManagementFactory.getThreadMXBean().getThreadCount();
+        } catch (Throwable ignored) {
+        }
+
+        StringBuilder sb = new StringBuilder(96);
+        sb.append("Kotomarh Multithread: ");
+        if (active >= 0 && configured > 0) {
+            sb.append("работает ").append(active).append(" из ").append(configured).append(" потоков");
+        } else if (configured > 0) {
+            sb.append("настроено ").append(configured).append(" потоков");
+        } else {
+            sb.append("потоки не настроены");
+        }
+        boolean hasDetails = false;
+        if (poolSize >= 0) {
+            sb.append(" (воркеров: ").append(poolSize);
+            hasDetails = true;
+        }
+        if (jvmThreads >= 0) {
+            sb.append(hasDetails ? ", " : " (");
+            sb.append("потоков JVM: ").append(jvmThreads);
+            hasDetails = true;
+        }
+        if (hasDetails) sb.append(')');
+        return sb.toString();
+    }
+
+    private static int readIntProperty(String key, int fallback) {
+        try {
+            String raw = trim(System.getProperty(key, ""));
+            if (raw.isEmpty()) return fallback;
+            return Integer.parseInt(raw);
+        } catch (Throwable ignored) {
+            return fallback;
+        }
     }
 
     private static String trim(String s) {
@@ -185,7 +282,7 @@ public final class Agent {
         }
     }
 
-    private static void appendLine(String text) {
+    static void appendLine(String text) {
         String line = "[" + new SimpleDateFormat("HH:mm:ss.SSS", Locale.ROOT).format(new Date()) + "] " + text + System.lineSeparator();
         if (logToStderr) {
             try {

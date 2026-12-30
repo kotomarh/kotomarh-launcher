@@ -1,19 +1,27 @@
 'use strict';
 // Сборка Kotomarh Multithread: компилирует Java-агент под Java 8 (class file 52)
 // и упаковывает его в src/main/assets/KotomarhMultithread-<version>.jar.
+// Внутрь jar также кладутся классы ASM (asm + asm-tree) для трансформации F3-экрана.
 // Запуск: node tools/kotomarh-multithread/build.js
 
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
+const ASM_VERSION = '9.7.1';
 const ROOT = __dirname;
 const REPO = path.resolve(ROOT, '..', '..');
 const SRC = path.join(ROOT, 'src');
+const LIB = path.join(ROOT, 'lib');
 const BUILD = path.join(ROOT, 'build');
 const CLASSES = path.join(BUILD, 'classes');
 const OUT = path.join(REPO, 'src', 'main', 'assets', `KotomarhMultithread-${VERSION}.jar`);
+const ASM_JARS = [
+  path.join(LIB, `asm-${ASM_VERSION}.jar`),
+  path.join(LIB, `asm-tree-${ASM_VERSION}.jar`),
+];
+const AdmZip = require(path.join(REPO, 'node_modules', 'adm-zip'));
 
 function findJdkBin() {
   const candidates = [];
@@ -34,11 +42,27 @@ function walk(dir, ext, out = []) {
   return out;
 }
 
+for (const jar of ASM_JARS) {
+  if (!fs.existsSync(jar)) throw new Error(`Не найден ${jar}`);
+}
+
 const bin = findJdkBin();
 fs.rmSync(BUILD, { recursive: true, force: true });
 fs.mkdirSync(CLASSES, { recursive: true });
 const sources = walk(SRC, '.java');
-execFileSync(path.join(bin, 'javac.exe'), ['--release', '8', '-encoding', 'UTF-8', '-Xlint:all', '-d', CLASSES, ...sources], { stdio: 'inherit' });
+execFileSync(path.join(bin, 'javac.exe'), ['--release', '8', '-encoding', 'UTF-8', '-Xlint:all', '-cp', ASM_JARS.join(path.delimiter), '-d', CLASSES, ...sources], { stdio: 'inherit' });
+
+// Копируем классы ASM в общие classes (без module-info.class и META-INF).
+for (const jarPath of ASM_JARS) {
+  const zip = new AdmZip(jarPath);
+  for (const entry of zip.getEntries()) {
+    const name = entry.entryName.replace(/\\/g, '/');
+    if (!name.endsWith('.class') || name === 'module-info.class' || name.startsWith('META-INF/')) continue;
+    const dest = path.join(CLASSES, ...name.split('/'));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, entry.getData());
+  }
+}
 
 const manifest = path.join(BUILD, 'MANIFEST.MF');
 fs.writeFileSync(
@@ -62,7 +86,6 @@ execFileSync(path.join(bin, 'jar.exe'), ['cfm', OUT, manifest, '-C', CLASSES, '.
 // Внутрь агента кладём отдельный маленький jar только с фабрикой потоков:
 // его агент добавляет в bootstrap-загрузчик, чтобы ForkJoinPool.common.threadFactory
 // находился и на Java 8 (commonPool ищет фабрику через bootstrap).
-const AdmZip = require(path.join(REPO, 'node_modules', 'adm-zip'));
 const bootJar = new AdmZip();
 const factoryPrefix = path.join(CLASSES, 'kotomarh', 'multithread');
 for (const name of fs.readdirSync(factoryPrefix)) {
