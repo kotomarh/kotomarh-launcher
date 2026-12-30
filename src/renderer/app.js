@@ -2586,7 +2586,7 @@ function projHtml(def, h) {
     : h.installed
       ? `<button class="btn btn-sm btn-installed" data-install="${esc(h.projectId)}" title="Нажмите, чтобы обновить, переустановить${extra}">${icon('check')}<span>Установлен</span></button>`
       : `<button class="btn btn-sm btn-primary" data-install="${esc(h.projectId)}" title="Установить${extra}">${icon('download')}<span>Установить</span></button>`;
-  const sub = [h.author, h.installed ? `стоит ${h.installed}` : ''].filter(Boolean).join(' · ');
+  const sub = [h.author, h.installed ? (h.installed === 'установлен' ? 'уже установлен' : `стоит ${h.installed}`) : ''].filter(Boolean).join(' · ');
   const srcBadge = h.source === 'curseforge' ? '<span class="proj-src" title="Источник: CurseForge">CurseForge</span>' : '';
   return `<div class="card proj" data-project="${esc(h.projectId)}">
     <div class="proj-top">
@@ -9775,6 +9775,7 @@ function openGroupModModal(gid, wid, focusMode) {
   const b = w.build || {};
   state.groups.mod = {
     gid, wid, title: w.title, mc: b.mc || '', loader: b.loader && b.loader !== 'vanilla' ? b.loader : '',
+    versionId: (w.local && w.local.versionId) || b.buildName || '',
     results: [], searched: false, seq: 0, installing: '', loading: false,
     current: [], currentLoading: true, removing: '',
   };
@@ -9924,7 +9925,7 @@ async function searchGroupMods() {
   try {
     const res = await api.catalog.search({
       kind: 'mod', query, source, limit: 12, sort: query ? 'relevance' : 'downloads',
-      mc: m.mc || '', loader: m.loader || '',
+      mc: m.mc || '', loader: m.loader || '', versionId: m.versionId || '',
     });
     if (seq !== m.seq) return;
     m.results = res.hits || [];
@@ -9951,12 +9952,16 @@ function renderGroupModResults() {
       ? `<img src="${esc(h.iconUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">`
       : esc((h.title || '?').trim().slice(0, 1).toUpperCase());
     const srcLabel = h.source === 'curseforge' ? 'CurseForge' : 'Modrinth';
-    const sub = [h.author, h.downloads ? fmtNum(h.downloads) + ' загр.' : '', srcLabel].filter(Boolean).join(' · ');
+    const installed = !!h.installed;
+    const sub = [h.author, h.downloads ? fmtNum(h.downloads) + ' загр.' : '', installed ? 'уже установлен' : '', srcLabel].filter(Boolean).join(' · ');
     const busy = m.installing === String(idx);
+    const btnHtml = installed
+      ? `<button class="btn btn-sm btn-installed" type="button" disabled title="Этот мод уже установлен в сборке мира${h.installed && h.installed !== 'установлен' ? ' (' + esc(h.installed) + ')' : ''}">${icon('check')}<span>Установлен</span></button>`
+      : `<button class="btn btn-primary btn-sm" data-gm-install="${idx}" ${m.installing ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Ставлю…' : 'Добавить'}</button>`;
     return `<div class="gm-row">
       <div class="gm-icon">${ic}</div>
       <div class="gm-info"><div class="gm-title" title="${esc(h.title)}">${esc(h.title)}</div><div class="gm-sub" title="${esc(h.description || '')}">${esc(sub)}</div></div>
-      <button class="btn btn-primary btn-sm" data-gm-install="${idx}" ${m.installing ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Ставлю…' : 'Добавить'}</button>
+      ${btnHtml}
     </div>`;
   }).join('');
 }
@@ -9966,6 +9971,10 @@ async function installGroupMod(idx) {
   if (!m || m.installing) return;
   const h = m.results[idx];
   if (!h) return;
+  if (h.installed) {
+    toast(`Мод «${h.title}» уже установлен в сборке этого мира`, 'info', 3800);
+    return;
+  }
   m.installing = String(idx);
   renderGroupModResults();
   try {
@@ -9975,7 +9984,10 @@ async function installGroupMod(idx) {
     });
     const nm = res && res.fileName ? res.fileName : '';
     const resInst = res && res.installed && Array.isArray(res.installed.installed) ? res.installed.installed : [];
-    const mainEntry = resInst.find((x) => x && x.projectId === h.projectId) || resInst[0] || null;
+    const resUnch = res && res.installed && Array.isArray(res.installed.unchanged) ? res.installed.unchanged : [];
+    const mainEntry = resInst.find((x) => x && x.projectId === h.projectId) || resInst[0]
+      || resUnch.find((x) => x && x.projectId === h.projectId) || null;
+    h.installed = (mainEntry && mainEntry.versionNumber) || 'установлен';
     if (mainEntry && (mainEntry.versionType === 'beta' || mainEntry.versionType === 'alpha')) {
       const typeLabel = mainEntry.versionType === 'beta' ? 'бета-версия' : 'альфа-версия';
       toast(`Скачана ${typeLabel}: ${h.title} ${mainEntry.versionNumber || ''}${nm ? ' (' + nm + ')' : ''} — у остальных участников он докачается автоматически`, mainEntry.versionType === 'beta' ? 'warn' : 'info', 7000);

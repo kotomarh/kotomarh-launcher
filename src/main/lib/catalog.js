@@ -34,8 +34,9 @@ const CF_CLASS = { mod: 6, resourcepack: 12, shader: 6552 };
 const CF_LOADER = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 
 let state = null;
-let identifyAt = 0;
-let identifyPromise = null;
+const installedCache = new Map(); // key сборки -> { ts, byProject, jars, vid }
+const identifyPromises = new Map(); // key сборки -> Promise
+const IDENTIFY_TTL = 20000;
 
 function getPaths() {
   return settings.getPaths();
@@ -48,6 +49,7 @@ function loadState() {
     projects: raw.projects || {},
     hashCache: raw.hashCache || {},
     hashLookup: raw.hashLookup || {},
+    jarMeta: raw.jarMeta || {},
     latestCache: raw.latestCache || {},
   };
   return state;
@@ -198,7 +200,7 @@ async function cfModSupports(m, { mc, loader }) {
   }
 }
 
-async function cfSearchMod({ kind, query, offset, limit, sort, mc, loader }) {
+async function cfSearchMod({ kind, query, offset, limit, sort, mc, loader, scan }) {
   const cls = CF_CLASS[kind] || 6;
   const q = String(query || '').trim();
   const sortField = sort === 'downloads' ? 6 : sort === 'newest' ? 11 : sort === 'updated' ? 3 : (q ? 1 : 2);
@@ -220,8 +222,9 @@ async function cfSearchMod({ kind, query, offset, limit, sort, mc, loader }) {
     const flags = await Promise.all(list.map((m) => cfModSupports(m, { mc, loader })));
     list = list.filter((_, i) => flags[i]);
   }
-  const installedMap = kind === 'mod' ? loadState().projects : {};
+  const installedMap = kind === 'mod' && scan ? scan.byProject : {};
   const hits = list.map((m) => cfModToHit(m, kind, installedMap));
+  if (kind === 'mod' && scan) applyInstalledToHits(hits, scan);
   const reqLimit = Math.min(50, Math.max(1, Number(limit) || 12));
   const rawTotal = raw && raw.pagination ? Number(raw.pagination.totalCount) || 0 : hits.length;
   const total = offset === 0 && rawCount < reqLimit ? hits.length : rawTotal;
@@ -357,104 +360,266 @@ function cfFileToVersion(f, kind = 'mod') {
   };
 }
 
-/** Отмечает установленные моды, сопоставляя SHA-1 файлов с базой Modrinth. */
-async function identifyInstalled(force = false) {
-  const st = loadState();
-  if (!force && Date.now() - identifyAt < 20000) return st.projects;
-  if (identifyPromise) return identifyPromise;
-  identifyPromise = (async () => {
+function activeVersionId() {
+  try {
+    const info = settings.getInstanceInfo();
+    return info && info.versionId ? String(info.versionId) : '';
+  } catch {
+    return '';
+  }
+}
+
+function normKey(v) {
+  return String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+/** Ключи, по которым jar можно узнать без хеша: modId, название, имя файла без версии. */
+function jarKeysFor(m) {
+  const keys = new Set();
+  const add = (v) => { const k = normKey(v); if (k && k.length >= 2) keys.add(k); };
+  add(m.modId);
+  add(m.name);
+  const base = String(m.realName || m.fileName || '').replace(/\.jar(?:\.disabled)?$/i, '');
+  add(base);
+  const simplified = base.replace(/[-_+ ]?v?\d[\w.\-+()]*$/i, '').replace(/[-_+ ]+$/g, '');
+  add(simplified);
+  const parts = base.split(/[-_+ ]+/).filter(Boolean);
+  if (parts.length > 1) add(parts[0]);
+  if (parts.length > 2) add(parts.slice(0, 2).join(''));
+  return keys;
+}
+
+function jarMatchesProject(jar, { projectId = '', slug = '', title = '' } = {}) {
+  const keys = jar.keySet || new Set(jar.keys || []);
+  if (jar.projectId && projectId && jar.projectId === projectId) return true;
+  const check = (v) => { const k = normKey(v); return k && keys.has(k); };
+  return check(slug) || check(title);
+}
+
+function findJarForProject(jars, info) {
+  for (const jar of jars) if (jarMatchesProject(jar, info)) return jar;
+  return null;
+}
+
+function modFileExists(dir, fileName) {
+  if (!fileName) return false;
+  try {
+    if (fs.existsSync(path.join(dir, fileName))) return true;
+    if (!/\.disabled$/i.test(fileName) && fs.existsSync(path.join(dir, fileName + '.disabled'))) return true;
+  } catch {}
+  return false;
+}
+
+/**
+ * Сканирует jar-файлы конкретной сборки, считает SHA-1, подтягивает метаданные
+ * из Modrinth (по хешу) и из сохранённого индекса, плюс оставляет keys для
+ * узнавания модов по modId/названию даже без интернета и без хеш-совпадения.
+ */
+async function scanBuildInstalled(versionId, force = false) {
+  const vid = versionId === null || versionId === undefined || versionId === '' ? activeVersionId() : String(versionId);
+  const cacheKey = vid || '__active__';
+  const cached = installedCache.get(cacheKey);
+  if (!force && cached && Date.now() - cached.ts < IDENTIFY_TTL) return cached;
+  if (!force && identifyPromises.has(cacheKey)) return identifyPromises.get(cacheKey);
+  const p = (async () => {
+    const st = loadState();
     let list = [];
+    let mdir = '';
     try {
-      list = mods.listMods();
+      list = vid ? mods.listMods(vid) : mods.listMods();
+      mdir = mods.modsDir(vid || undefined);
     } catch {
-      return st.projects;
+      list = [];
     }
+    const jars = [];
     const hashes = [];
+    const seenFileNames = new Set();
+    // Старые записи state.projects помогают не ходить в сеть повторно (в т.ч. CurseForge/ручные)
+    const byFileName = new Map();
+    for (const proj of Object.values(st.projects || {})) {
+      if (!proj) continue;
+      if (proj.fileName) byFileName.set(String(proj.fileName).toLowerCase(), proj);
+      if (proj.realName) byFileName.set(String(proj.realName).toLowerCase(), proj);
+    }
     for (const m of list) {
-      const abs = path.join(mods.modsDir(), m.fileName);
-      const cacheKey = m.fileName;
-      let hc = st.hashCache[cacheKey];
+      seenFileNames.add(m.fileName);
+      const abs = mdir ? path.join(mdir, m.fileName) : '';
+      const hkey = `${vid || 'active'}::${m.fileName}`;
+      let hc = st.hashCache[hkey];
+      if (!abs) continue;
       if (!hc || hc.size !== m.size || hc.mtimeMs !== m.mtimeMs) {
         let sha1;
         try { sha1 = hashFileSync(abs, 'sha1'); } catch { continue; }
         hc = { size: m.size, mtimeMs: m.mtimeMs, sha1 };
-        st.hashCache[cacheKey] = hc;
+        st.hashCache[hkey] = hc;
       }
-      if (!(hc.sha1 in st.hashLookup)) hashes.push(hc.sha1);
+      if (!st.jarMeta[hc.sha1]) {
+        const known = byFileName.get(String(m.fileName).toLowerCase()) || byFileName.get(String(m.realName || '').toLowerCase());
+        if (known && known.projectId) {
+          st.jarMeta[hc.sha1] = {
+            projectId: known.projectId, slug: known.slug || '', title: known.title || '',
+            versionId: known.versionId || '', versionNumber: known.versionNumber || '',
+            source: known.source || 'modrinth', fileName: m.fileName,
+          };
+        }
+      }
+      const meta = st.jarMeta[hc.sha1];
+      if (!meta || (meta.none && Date.now() - (Number(meta.ts) || 0) > 24 * 3600 * 1000)) {
+        hashes.push(hc.sha1);
+      }
+      const keys = jarKeysFor(m);
+      const jar = {
+        fileName: m.fileName, realName: m.realName || m.fileName,
+        modId: m.modId || '', name: m.name || '', version: m.version || '',
+        sha1: hc.sha1, keys: [...keys], keySet: keys,
+        projectId: meta && meta.projectId ? meta.projectId : '',
+        versionNumber: meta && meta.versionNumber ? meta.versionNumber : '',
+        source: meta && meta.source ? meta.source : '',
+      };
+      jars.push(jar);
     }
-    // чистим кэш для исчезнувших файлов
-    const names = new Set(list.map((m) => m.fileName));
-    for (const k of Object.keys(st.hashCache)) if (!names.has(k)) delete st.hashCache[k];
-
-    if (hashes.length) {
+    // Чистим кэш хешей только для текущей сборки
+    const prefix = `${vid || 'active'}::`;
+    for (const k of Object.keys(st.hashCache)) {
+      if (k.startsWith(prefix) && !seenFileNames.has(k.slice(prefix.length))) delete st.hashCache[k];
+    }
+    const unknown = [...new Set(hashes)];
+    if (unknown.length && mdir) {
       try {
         const found = await fetchJson(`${API}/version_files`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ hashes, algorithm: 'sha1' }),
+          body: JSON.stringify({ hashes: unknown, algorithm: 'sha1' }),
         });
         const projectIds = [...new Set(Object.values(found || {}).map((v) => v.project_id))];
         const titles = {};
         if (projectIds.length) {
           try {
             const projects = await fetchJson(`${API}/projects?ids=${encodeURIComponent(JSON.stringify(projectIds))}`);
-            for (const p of projects) titles[p.id] = { slug: p.slug, title: p.title };
+            for (const pr of projects) titles[pr.id] = { slug: pr.slug || '', title: pr.title || '' };
           } catch {}
         }
-        for (const h of hashes) {
+        for (const h of unknown) {
           const v = (found || {})[h];
-          if (v) {
-            st.hashLookup[h] = {
+          if (v && v.project_id) {
+            const jar = jars.find((j) => j.sha1 === h);
+            const fn = (v.files || []).map((f) => f.filename).find((f) => list.some((m) => m.fileName === f)) || (jar ? jar.fileName : '');
+            const entry = {
               projectId: v.project_id,
-              versionId: v.id,
-              versionNumber: v.version_number,
-              fileName: (v.files || []).map((f) => f.filename).find((f) => list.some((m) => m.fileName === f)) || '',
-              slug: titles[v.project_id]?.slug || '',
-              title: titles[v.project_id]?.title || v.name || '',
+              slug: (titles[v.project_id] && titles[v.project_id].slug) || '',
+              title: (titles[v.project_id] && titles[v.project_id].title) || v.name || '',
+              versionId: v.id || '', versionNumber: v.version_number || '',
+              source: 'modrinth', fileName: fn,
             };
+            st.jarMeta[h] = entry;
+            if (jar) {
+              jar.projectId = entry.projectId;
+              jar.versionNumber = entry.versionNumber;
+              jar.source = entry.source;
+              if (!jar.version) jar.version = entry.versionNumber;
+            }
           } else {
-            st.hashLookup[h] = null;
+            st.jarMeta[h] = { none: true, ts: Date.now() };
           }
         }
-      } catch (e) {
-        // Нет интернета или Modrinth недоступен — просто не отмечаем новые моды
+        saveState();
+      } catch {
+        // Нет сети — работаем по локальным ключам и сохранённому индексу
       }
     }
-
-    const projects = {};
-    // Кураторские записи (C2ME из boost.js, ручные) сохраняем, если файл ещё на месте
-    for (const [pid, p] of Object.entries(st.projects)) {
-      if (p.source === 'curseforge' || p.source === 'manual' || pid === 'c2me') {
-        const still = list.find((m) => m.realName === p.realName || m.fileName === p.fileName);
-        if (still) projects[pid] = { ...p, fileName: still.fileName };
+    const byProject = {};
+    // 1) Сохранённые записи state.projects, файл которых реально есть в этой сборке
+    for (const [pid, pr] of Object.entries(st.projects || {})) {
+      if (!pr) continue;
+      const still = list.find((m) => m.fileName === pr.fileName || m.realName === pr.fileName || m.realName === pr.realName);
+      if (still) byProject[pid] = { ...pr, slug: pr.slug || '', title: pr.title || '', fileName: still.fileName };
+    }
+    // 2) Индекс jarMeta по SHA-1 (переживает переключение сборок и очистку projects)
+    for (const jar of jars) {
+      const meta = st.jarMeta[jar.sha1];
+      if (!meta || !meta.projectId || meta.none) continue;
+      byProject[meta.projectId] = {
+        projectId: meta.projectId,
+        slug: meta.slug || (byProject[meta.projectId] && byProject[meta.projectId].slug) || '',
+        title: meta.title || (byProject[meta.projectId] && byProject[meta.projectId].title) || '',
+        versionId: meta.versionId || '',
+        versionNumber: meta.versionNumber || jar.version || '',
+        versionType: meta.versionType || 'release',
+        fileName: jar.fileName,
+        source: meta.source || 'modrinth',
+      };
+    }
+    // 3) Совпадение по метаданным уже известных записей (на случай отсутствия хеша)
+    for (const jar of jars) {
+      if (jar.projectId) continue;
+      for (const [pid, pr] of Object.entries(byProject)) {
+        if (pr.fileName === jar.fileName) continue;
+        if (jarMatchesProject(jar, { projectId: pid, slug: pr.slug, title: pr.title })) {
+          jar.projectId = pid;
+          jar.versionNumber = jar.versionNumber || pr.versionNumber || '';
+          break;
+        }
       }
     }
-    for (const m of list) {
-      const hc = st.hashCache[m.fileName];
-      if (!hc) continue;
-      const info = st.hashLookup[hc.sha1];
-      if (info && info.projectId) {
-        projects[info.projectId] = {
-          projectId: info.projectId,
-          slug: info.slug,
-          title: info.title,
-          versionId: info.versionId,
-          versionNumber: info.versionNumber,
-          fileName: m.fileName,
-          source: 'modrinth',
-        };
-      }
+    const result = { ts: Date.now(), vid, byProject, jars };
+    installedCache.set(cacheKey, result);
+    const active = activeVersionId();
+    if (!vid || vid === active || cacheKey === '__active__') {
+      st.projects = byProject;
+      saveState();
     }
-    st.projects = projects;
-    identifyAt = Date.now();
-    saveState();
-    return st.projects;
+    return result;
   })();
+  identifyPromises.set(cacheKey, p);
   try {
-    return await identifyPromise;
+    return await p;
   } finally {
-    identifyPromise = null;
+    identifyPromises.delete(cacheKey);
   }
+}
+
+/** Отмечает установленные моды в текущей (или указанной) сборке. */
+async function identifyInstalled(force = false, versionId = null) {
+  const scan = await scanBuildInstalled(versionId, force);
+  return scan.byProject;
+}
+
+/** Проставляет hit.installed по индексу сборки и по совпадению имени/modId. */
+function applyInstalledToHits(hits, scan) {
+  if (!Array.isArray(hits) || !scan) return hits;
+  for (const h of hits) {
+    if (!h) continue;
+    let inst = scan.byProject[h.projectId] || null;
+    let jar = null;
+    if (!inst) {
+      jar = findJarForProject(scan.jars || [], { projectId: h.projectId, slug: h.slug, title: h.title });
+    }
+    if (inst) {
+      h.installed = inst.versionNumber || inst.version || 'установлен';
+      h.installedFileName = inst.fileName || '';
+    } else if (jar) {
+      const ver = jar.versionNumber || jar.version || '';
+      h.installed = ver || 'установлен';
+      h.installedFileName = jar.fileName;
+      // Запоминаем соответствие jar -> проект, чтобы оно пережило переключение сборки и работало без сети
+      const entry = {
+        projectId: h.projectId, slug: h.slug || '', title: h.title || '',
+        versionId: '', versionNumber: ver, versionType: 'release',
+        source: h.source || 'modrinth', fileName: jar.fileName,
+      };
+      jar.projectId = h.projectId;
+      jar.versionNumber = ver;
+      scan.byProject[h.projectId] = entry;
+      try {
+        const st = loadState();
+        if (jar.sha1) st.jarMeta[jar.sha1] = entry;
+        saveState();
+      } catch {}
+    } else {
+      h.installed = null;
+    }
+  }
+  return hits;
 }
 
 // ---------- Поиск ----------
@@ -483,7 +648,7 @@ async function modrinthSupports(id, mc, loader) {
   }
 }
 
-async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, categories }) {
+async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, categories, scan }) {
   const typeFacet = kind === 'shader' ? 'project_type:shader' : kind === 'resourcepack' ? 'project_type:resourcepack' : 'project_type:mod';
   const facetGroups = [[typeFacet]];
   if (mc) facetGroups.push([`versions:${mc}`]);
@@ -511,7 +676,7 @@ async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, ca
     const flags = await Promise.all(rawHits.map((h) => modrinthSupports(h.project_id, mc, loader)));
     rawHits = rawHits.filter((_, i) => flags[i]);
   }
-  const installed = kind === 'mod' ? loadState().projects : packs.installedMap(kind);
+  const installed = kind === 'mod' && scan ? scan.byProject : (kind === 'mod' ? loadState().projects : packs.installedMap(kind));
   const hits = rawHits.map((h) => {
     const inst = installed[h.project_id] || null;
     return {
@@ -524,25 +689,30 @@ async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, ca
       follows: h.follows || 0,
       author: h.author || '',
       categories: h.categories || [],
-      installed: inst ? inst.versionNumber || null : null,
+      installed: inst ? (inst.versionNumber || inst.version || 'установлен') : null,
       source: 'modrinth',
       kind,
     };
   });
+  if (kind === 'mod' && scan) applyInstalledToHits(hits, scan);
   const reqLimit = Math.min(30, Math.max(1, Number(limit) || 12));
   const rawTotal = data.total_hits || 0;
   const total = offset === 0 && rawCount < reqLimit ? hits.length : rawTotal;
   return { hits, total, rawCount, source: 'modrinth' };
 }
 
-async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort = 'relevance', categories = [], source = 'all', mc: mcArg = '', loader: loaderArg = '' } = {}) {
+async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort = 'relevance', categories = [], source = 'all', mc: mcArg = '', loader: loaderArg = '', versionId = '' } = {}) {
   kind = normKind(kind);
   const src = normSource(source);
   const gctx = gameContext();
   const mc = mcArg ? String(mcArg) : gctx.mc;
   const loader = loaderArg ? String(loaderArg).toLowerCase() : gctx.loader;
-  if (kind === 'mod') await identifyInstalled().catch(() => {});
-  else await packs.identify().catch(() => {});
+  let scan = null;
+  if (kind === 'mod') {
+    scan = await scanBuildInstalled(versionId || null).catch(() => ({ byProject: {}, jars: [] }));
+  } else {
+    await packs.identify().catch(() => {});
+  }
 
   const useMr = src === 'modrinth' || src === 'all';
   const useCf = kind === 'mod' && (src === 'curseforge' || src === 'all');
@@ -552,8 +722,8 @@ async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort =
   const perOffset = dual ? Math.floor(Math.max(0, Number(offset) || 0) / 2) : Math.max(0, Number(offset) || 0);
   const perLimit = Math.min(30, Math.max(1, Number(limit) || 12));
   const tasks = [];
-  if (useMr) tasks.push(searchModrinth({ kind, query, offset: perOffset, limit: perLimit, sort, mc, loader, categories }).then((r) => ({ src: 'modrinth', r })).catch((e) => ({ src: 'modrinth', err: e })));
-  if (useCf) tasks.push(cfSearchMod({ kind, query, offset: perOffset, limit: perLimit, sort, mc, loader }).then((r) => ({ src: 'curseforge', r })).catch((e) => ({ src: 'curseforge', err: e })));
+  if (useMr) tasks.push(searchModrinth({ kind, query, offset: perOffset, limit: perLimit, sort, mc, loader, categories, scan }).then((r) => ({ src: 'modrinth', r })).catch((e) => ({ src: 'modrinth', err: e })));
+  if (useCf) tasks.push(cfSearchMod({ kind, query, offset: perOffset, limit: perLimit, sort, mc, loader, scan }).then((r) => ({ src: 'curseforge', r })).catch((e) => ({ src: 'curseforge', err: e })));
   const settled = await Promise.all(tasks);
   const ok = settled.filter((x) => x.r);
   const errors = settled.filter((x) => x.err);
@@ -853,18 +1023,35 @@ async function downloadVersion(version, { projectId, slug = '', title = '', sour
   }
   if (kind === 'mod') {
     const st = loadState();
+    const fileName = report.file || version.fileName;
+    let jarSha1 = version.sha1 || '';
+    if (!jarSha1 && fileName) {
+      try { jarSha1 = hashFileSync(path.join(mods.modsDir(), fileName), 'sha1'); } catch {}
+    }
     if (projectId) {
-      st.projects[projectId] = {
+      const entry = {
         projectId,
         slug,
         title,
         versionId: version.versionId,
         versionNumber: version.versionNumber,
         versionType: version.versionType || 'release',
-        fileName: report.file || version.fileName,
+        fileName,
         source,
         installedAt: Date.now(),
       };
+      st.projects[projectId] = entry;
+      // Индекс по SHA-1 не зависит от выбранной сборки — по нему мод узнаётся после переключения/переноса сборки.
+      if (jarSha1) {
+        st.jarMeta[jarSha1] = {
+          projectId, slug, title,
+          versionId: version.versionId, versionNumber: version.versionNumber,
+          versionType: version.versionType || 'release',
+          source, fileName,
+        };
+      }
+      // Сбрасываем кэш сканирования, чтобы поиск сразу видел новый jar
+      installedCache.delete(activeVersionId() || '__active__');
       saveState();
     }
   }
@@ -888,7 +1075,8 @@ async function installProject(projectId, slug, title, opts = {}) {
   visited.add(projectId);
   if (visited.size > 12) return out;
 
-  if (kind === 'mod') await identifyInstalled().catch(() => {});
+  let scan = null;
+  if (kind === 'mod') scan = await scanBuildInstalled(null).catch(() => ({ byProject: {}, jars: [] }));
   else await packs.identify().catch(() => {});
   emitProgress({ kind, stage: 'resolving', text: `Поиск версии: ${title || slug || projectId}`, progress: 0 });
   // Выбранную пользователем версию применяем только к самому проекту; зависимости берут актуальные совместимые.
@@ -903,13 +1091,78 @@ async function installProject(projectId, slug, title, opts = {}) {
   // Пользователь сам выбрал версию (например, старую или для другого загрузчика) —
   // ставим её как есть, но с предупреждением о совместимости. Зависимости ставятся обычно.
   const explicitPick = _depth === 0 && !!(String(opts.versionId || '') || String(opts.versionNumber || ''));
-  const have = kind === 'mod' ? loadState().projects[projectId] : packs.getInstalledByProject(kind, projectId);
+  const have = kind === 'mod' ? (scan.byProject[projectId] || null) : packs.getInstalledByProject(kind, projectId);
   const dir = kind === 'mod' ? mods.modsDir() : packs.packsDir(kind);
-  const haveFile = have && have.fileName && fs.existsSync(path.join(dir, have.fileName));
-  const sameFileOnDisk = fs.existsSync(path.join(dir, version.fileName));
-  if (have && (have.versionId === version.versionId || sameFileOnDisk) && haveFile) {
+  const existsFile = (name) => (kind === 'mod' ? modFileExists(dir, name) : !!(name && fs.existsSync(path.join(dir, name))));
+  const metaJar = kind === 'mod' && !(have && have.fileName && existsFile(have.fileName))
+    ? findJarForProject(scan.jars || [], { projectId, slug, title })
+    : null;
+  let effectiveHave = have && have.fileName && existsFile(have.fileName) ? have : null;
+  if (!effectiveHave && metaJar && existsFile(metaJar.fileName)) {
+    effectiveHave = {
+      projectId, slug, title,
+      versionId: metaJar.versionId || '',
+      versionNumber: metaJar.versionNumber || metaJar.version || version.versionNumber,
+      fileName: metaJar.fileName,
+      source: projectSource,
+    };
+  }
+  const haveFile = !!(effectiveHave && effectiveHave.fileName && existsFile(effectiveHave.fileName));
+  const sameFileOnDisk = existsFile(version.fileName);
+  const alreadyInstalled = !!(haveFile && effectiveHave && (
+    effectiveHave.versionId === version.versionId || sameFileOnDisk || metaJar
+  ));
+  if (alreadyInstalled) {
+    const fileName = effectiveHave.fileName || version.fileName;
+    if (kind === 'mod') {
+      const st = loadState();
+      if (!st.projects[projectId] || !st.projects[projectId].fileName) {
+        st.projects[projectId] = {
+          projectId, slug, title,
+          versionId: effectiveHave.versionId || version.versionId,
+          versionNumber: effectiveHave.versionNumber || version.versionNumber,
+          versionType: version.versionType || 'release',
+          fileName,
+          source: projectSource,
+          installedAt: Date.now(),
+        };
+        saveState();
+      }
+    }
     out.unchanged.push({
-      projectId, title, versionNumber: have.versionNumber, fileName: have.fileName || version.fileName,
+      projectId, title,
+      versionNumber: effectiveHave.versionNumber || version.versionNumber || effectiveHave.version || '',
+      fileName,
+      versionType: version.versionType || 'release',
+      source: projectSource, url: version.url, sha1: version.sha1 || '', size: version.size || 0,
+    });
+  } else if (!effectiveHave && sameFileOnDisk) {
+    // Файл с таким именем уже лежит в сборке, но метаданные потеряны — не качаем заново.
+    const fileName = version.fileName;
+    if (kind === 'mod') {
+      const st = loadState();
+      st.projects[projectId] = {
+        projectId, slug, title,
+        versionId: version.versionId,
+        versionNumber: version.versionNumber,
+        versionType: version.versionType || 'release',
+        fileName,
+        source: projectSource,
+        installedAt: Date.now(),
+      };
+      if (version.sha1) {
+        st.jarMeta[version.sha1] = {
+          projectId, slug, title,
+          versionId: version.versionId, versionNumber: version.versionNumber,
+          versionType: version.versionType || 'release',
+          source: projectSource, fileName,
+        };
+      }
+      installedCache.delete(activeVersionId() || '__active__');
+      saveState();
+    }
+    out.unchanged.push({
+      projectId, title, versionNumber: version.versionNumber, fileName,
       versionType: version.versionType || 'release',
       source: projectSource, url: version.url, sha1: version.sha1 || '', size: version.size || 0,
     });
@@ -975,7 +1228,7 @@ async function installProject(projectId, slug, title, opts = {}) {
   }
   if (_depth === 0) {
     bus.emit('mods:changed');
-    identifyAt = 0;
+    installedCache.delete(activeVersionId() || '__active__');
     emitProgress({ kind, stage: 'done', text: 'Готово', progress: 1 });
   }
   return out;
