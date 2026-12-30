@@ -26,6 +26,11 @@ const CF_PROBE_HEADERS = {
 
 function getProxyConfig() {
   try {
+    const vpn = require('./vpn');
+    const vUrl = vpn && vpn.getProxyUrl ? vpn.getProxyUrl() : '';
+    if (vUrl) return { enabled: true, url: vUrl, builtin: true };
+  } catch {}
+  try {
     const settings = require('./settings');
     const s = (settings && settings.getSettings && settings.getSettings()) || {};
     return { enabled: !!s.proxyEnabled, url: String(s.proxyUrl || '').trim() };

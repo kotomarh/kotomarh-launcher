@@ -102,6 +102,11 @@ const state = {
     cheats: {}, menuWorld: null, share: { builds: [] }, mod: null,
   },
   accounts: { menuOpen: false, busy: false },
+  vpn: null,
+  vpnUi: {
+    open: false, loaded: false, loading: false, powerBusy: false,
+    loginBusy: false, signinBusy: false, loginError: '', signinError: '', signinKey: '',
+  },
   migration: {
     attempted: false, detected: false, loading: false, sources: [], selectedId: '',
     transferring: false, progress: null, result: null, deleteDone: '', deleting: false, error: '',
@@ -10317,7 +10322,460 @@ async function handleGroupsChanged() {
   await loadGroups(true);
 }
 
-/* ---------- Старт ---------- */
+/* ---------- Встроенный Arman VPN ---------- */
+
+function vpnFmtSpeed(n) {
+  return `${fmtBytes(Math.max(0, Number(n) || 0))}/с`;
+}
+
+function vpnStepTitle(step) {
+  switch (step) {
+    case 'working': return 'Вход в Firefox Account…';
+    case 'need_email_code': return 'Код из письма';
+    case 'need_totp': return 'Код двухфакторной аутентификации';
+    case 'need_unblock_code': return 'Код разблокировки';
+    case 'need_captcha': return 'Проверка CAPTCHA';
+    case 'need_email_link': return 'Подтвердите вход по ссылке';
+    case 'failed': return 'Не удалось войти';
+    case 'cancelled': return 'Вход отменён';
+    default: return 'Вход…';
+  }
+}
+
+function vpnStepMessage(sn) {
+  const email = (sn && sn.email) || '';
+  switch (sn && sn.step) {
+    case 'working': return 'Проверяем данные и запрашиваем подтверждение…';
+    case 'need_email_code': return `Введите код из письма, отправленного на ${email}.`;
+    case 'need_totp': return 'Введите код из приложения-аутентификатора.';
+    case 'need_unblock_code': return 'Введите код из письма для разблокировки входа.';
+    case 'need_captcha': return 'Введите символы с картинки ниже.';
+    case 'need_email_link': return `Письмо со ссылкой отправлено на ${email}. Откройте его, перейдите по ссылке и нажмите «Я подтвердил».`;
+    case 'failed': return 'Проверьте данные и попробуйте снова или войдите в другой аккаунт.';
+    case 'cancelled': return 'Вход был отменён.';
+    default: return 'Подготавливаем вход…';
+  }
+}
+
+function renderVpn() {
+  const ui = state.vpnUi;
+  const fab = $('#vpnFab');
+  const panel = $('#vpnPanel');
+  if (!fab || !panel) return;
+  panel.classList.toggle('open', !!ui.open);
+  panel.setAttribute('aria-hidden', ui.open ? 'false' : 'true');
+
+  const st = state.vpn;
+  if (!st) {
+    fab.classList.remove('on', 'busy', 'error');
+    fab.title = 'Arman VPN — VPN только для лаунчера';
+    const stText = $('#vpnStatusText');
+    const stSub = $('#vpnStatusSub');
+    if (stText) stText.textContent = ui.loading ? 'Загрузка…' : 'Подключение к VPN…';
+    if (stSub) stSub.textContent = ui.loadError || 'Нажмите, чтобы запустить встроенный VPN';
+    const dot0 = $('#vpnStatusDot'); if (dot0) dot0.classList.remove('ok', 'busy', 'error');
+    const pb0 = $('#vpnPowerBtn'); if (pb0) { pb0.disabled = true; pb0.classList.remove('on'); pb0.title = 'Включить VPN'; }
+    const err0 = $('#vpnError'); if (err0) { err0.textContent = ui.loadError || ''; err0.classList.toggle('hidden', !ui.loadError); }
+    const notice0 = $('#vpnNotice'); if (notice0) { notice0.textContent = ''; notice0.classList.add('hidden'); }
+    ['#vpnSpeedDown', '#vpnSpeedUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б/с'; });
+    ['#vpnTotalDown', '#vpnTotalUp'].forEach((s) => { const el = $(s); if (el) el.textContent = '0 Б'; });
+    ['#vpnLoginBox', '#vpnSigninBox', '#vpnAccountBox'].forEach((s) => { const el = $(s); if (el) el.classList.add('hidden'); });
+    return;
+  }
+
+  const sn = st.signin;
+  const hasAcc = !!(st.account && st.account.email);
+  const coreOk = !!st.available;
+  const phaseBusy = !!st.enabled && (st.phase === 'starting' || st.phase === 'waiting');
+  const signinActive = !hasAcc && !!(sn && sn.id && !['done', 'cancelled'].includes(sn.step));
+  const invalidsignin = !hasAcc && !signinActive;
+
+  fab.classList.toggle('on', !!st.on);
+  fab.classList.toggle('busy', !!(!st.on && (ui.loading || phaseBusy || (signinActive && sn.step === 'working'))));
+  fab.classList.toggle('error', !!(!coreOk || st.phase === 'error' || (signinActive && sn.step === 'failed')));
+  fab.title = `Arman VPN — ${st.statusText || (st.on ? 'Подключено' : 'Выключено')}`;
+
+  const statusText = !coreOk ? 'Ядро не найдено' : (ui.loading && !ui.loaded ? 'Запуск…' : (st.statusText || (st.on ? 'Подключено' : 'Выключено')));
+  const stText = $('#vpnStatusText'); if (stText) stText.textContent = statusText;
+  let statusSub = '';
+  if (!coreOk) statusSub = 'Компонент VPN не найден';
+  else if (st.on) statusSub = `${st.proxyUrl || ('127.0.0.1:' + (st.proxyPort || ''))} · только для лаунчера`;
+  else if (phaseBusy) statusSub = 'Подключаем локальный прокси…';
+  else if (st.phase === 'error') statusSub = 'Не удалось подключиться';
+  else if (hasAcc) statusSub = `Аккаунт: ${st.account.email}`;
+  else statusSub = 'VPN выключен — трафик идёт напрямую';
+  const stSub = $('#vpnStatusSub'); if (stSub) stSub.textContent = statusSub;
+
+  const dot = $('#vpnStatusDot');
+  if (dot) {
+    dot.classList.toggle('ok', !!st.on);
+    dot.classList.toggle('busy', !st.on && (ui.loading || phaseBusy || (signinActive && sn.step === 'working')));
+    dot.classList.toggle('error', !st.on && (!coreOk || st.phase === 'error' || (signinActive && sn.step === 'failed')));
+  }
+
+  const pb = $('#vpnPowerBtn');
+  if (pb) {
+    pb.disabled = !coreOk || ui.powerBusy || ui.loginBusy || ui.signinBusy;
+    pb.classList.toggle('on', !!st.enabled);
+    pb.classList.toggle('busy', !!ui.powerBusy || phaseBusy);
+    pb.title = st.enabled ? 'Выключить VPN' : 'Включить VPN';
+  }
+
+  let errText = '';
+  if (ui.loadError) errText = ui.loadError;
+  else if (!coreOk) errText = 'Ядро Arman VPN не найдено. Обновите или переустановите лаунчер.';
+  else if (st.error) errText = st.error;
+  else if (st.phase === 'error' && st.message) errText = st.message;
+  const errEl = $('#vpnError');
+  if (errEl) { errEl.textContent = errText; errEl.classList.toggle('hidden', !errText); }
+  const noticeEl = $('#vpnNotice');
+  if (noticeEl) {
+    const nt = st.signinNotice || '';
+    noticeEl.textContent = nt;
+    noticeEl.classList.toggle('hidden', !nt);
+  }
+
+  const tr = st.traffic || {};
+  const sd = $('#vpnSpeedDown'); if (sd) sd.textContent = vpnFmtSpeed(tr.downRate);
+  const su = $('#vpnSpeedUp'); if (su) su.textContent = vpnFmtSpeed(tr.upRate);
+  const td = $('#vpnTotalDown'); if (td) td.textContent = fmtBytes(Math.max(0, Number(tr.down) || 0));
+  const tu = $('#vpnTotalUp'); if (tu) tu.textContent = fmtBytes(Math.max(0, Number(tr.up) || 0));
+
+  const loginBox = $('#vpnLoginBox');
+  const signinBox = $('#vpnSigninBox');
+  const accountBox = $('#vpnAccountBox');
+
+  if (hasAcc) {
+    if (loginBox) loginBox.classList.add('hidden');
+    if (signinBox) signinBox.classList.add('hidden');
+    if (accountBox) accountBox.classList.remove('hidden');
+    const acc = st.account;
+    const em = $('#vpnAccEmail'); if (em) em.textContent = acc.email;
+    const av = accountBox ? accountBox.querySelector('.vpn-account-avatar') : null;
+    if (av) av.textContent = (String(acc.email || 'F').trim().charAt(0) || 'F').toUpperCase();
+    const sub = $('#vpnAccSub');
+    if (sub) {
+      let s = st.on ? `Подключено${st.proxy ? ' · ' + st.proxy : ''}` : (st.enabled ? (phaseBusy ? 'Подключение…' : statusText) : 'VPN выключен');
+      if (acc.status && acc.status !== 'ok' && acc.status !== 'active' && !st.on) s = statusText;
+      sub.textContent = s;
+    }
+    const usageBox = $('#vpnUsage');
+    const usageText = $('#vpnUsageText');
+    const usageFill = $('#vpnUsageFill');
+    const usage = acc.usage || null;
+    let uText = '';
+    let pct = Math.max(0, Math.min(100, Number(acc.usedPercent !== undefined ? acc.usedPercent : st.usedPercent) || 0));
+    if (usage && usage.unlimited) {
+      uText = 'Трафик: без лимита';
+      pct = 100;
+    } else if (usage && Number(usage.limit_bytes) > 0) {
+      const lim = Number(usage.limit_bytes) || 0;
+      const rem = Math.max(0, Number(usage.remaining_bytes) || 0);
+      const used = Math.max(0, Math.min(lim, lim - rem));
+      pct = lim > 0 ? Math.max(0, Math.min(100, (used / lim) * 100)) : pct;
+      uText = `Трафик: ${fmtBytes(used)} из ${fmtBytes(lim)}`;
+    } else if (pct > 0) {
+      uText = `Использовано ${Math.round(pct)}% трафика`;
+    }
+    if (usageBox) usageBox.classList.toggle('hidden', !uText);
+    if (usageText) usageText.textContent = uText;
+    if (usageFill) usageFill.style.width = `${pct > 0 ? Math.max(2, pct) : 0}%`;
+    const retryBtn = $('#vpnRetryBtn');
+    if (retryBtn) retryBtn.disabled = ui.powerBusy;
+    const logoutBtn = $('#vpnLogoutBtn');
+    if (logoutBtn) logoutBtn.disabled = ui.powerBusy;
+    return;
+  }
+
+  if (accountBox) accountBox.classList.add('hidden');
+
+  if (signinActive) {
+    if (loginBox) loginBox.classList.add('hidden');
+    if (signinBox) signinBox.classList.remove('hidden');
+    const key = `${sn.id}|${sn.step}`;
+    if (ui.signinKey !== key) {
+      ui.signinKey = key;
+      ui.signinError = '';
+      const inp = $('#vpnSigninValue'); if (inp) inp.value = '';
+    }
+    const titleEl = $('#vpnSigninTitle'); if (titleEl) titleEl.textContent = vpnStepTitle(sn.step);
+    const msgEl = $('#vpnSigninMsg'); if (msgEl) msgEl.textContent = vpnStepMessage(sn);
+    const needsValue = ['need_email_code', 'need_totp', 'need_unblock_code', 'need_captcha'].includes(sn.step);
+    const capWrap = $('#vpnCaptchaWrap');
+    const capImg = $('#vpnCaptcha');
+    const showCap = sn.step === 'need_captcha' && !!sn.captcha;
+    if (capWrap) capWrap.classList.toggle('hidden', !showCap);
+    if (capImg) {
+      if (showCap) {
+        let dataUrl = '';
+        const cap = String(sn.captcha || '');
+        if (cap.startsWith('data:image/')) dataUrl = cap;
+        else if (cap.startsWith('<svg')) dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(cap);
+        else dataUrl = 'data:image/png;base64,' + cap.replace(/[^A-Za-z0-9+/=]/g, '');
+        capImg.src = dataUrl;
+      } else {
+        capImg.removeAttribute('src');
+      }
+    }
+    const inp = $('#vpnSigninValue');
+    if (inp) {
+      inp.classList.toggle('hidden', !needsValue);
+      inp.placeholder = sn.step === 'need_captcha' ? 'Символы с картинки' : 'Код подтверждения';
+    }
+    const errEl2 = $('#vpnSigninError');
+    const se = ui.signinError || sn.errorText || sn.error || '';
+    if (errEl2) { errEl2.textContent = se; errEl2.classList.toggle('hidden', !se); }
+    const confirmBtn = $('#vpnSigninConfirm');
+    const canConfirm = needsValue || sn.step === 'need_email_link';
+    if (confirmBtn) {
+      confirmBtn.classList.toggle('hidden', !canConfirm);
+      confirmBtn.disabled = ui.signinBusy;
+      confirmBtn.textContent = sn.step === 'need_email_link' ? 'Я подтвердил' : 'Подтвердить';
+    }
+    const cancelBtn = $('#vpnSigninCancel');
+    if (cancelBtn) {
+      cancelBtn.disabled = ui.signinBusy;
+      cancelBtn.textContent = ['failed', 'cancelled'].includes(sn.step) ? 'Назад' : 'Отмена';
+    }
+    if (needsValue && ui.open && document.activeElement !== inp) {
+      const ae = document.activeElement;
+      if (!ae || !['INPUT', 'TEXTAREA'].includes(ae.tagName)) {
+        try { inp.focus(); } catch {}
+      }
+    }
+    return;
+  }
+
+  if (signinBox) signinBox.classList.add('hidden');
+  if (loginBox) loginBox.classList.remove('hidden');
+  const loginBtn = $('#vpnLoginBtn');
+  const loginBtnText = $('#vpnLoginBtnText');
+  const loginErr = $('#vpnLoginError');
+  if (loginBtn) loginBtn.disabled = !coreOk || ui.loginBusy;
+  if (loginBtnText) loginBtnText.textContent = ui.loginBusy ? 'Входим…' : 'Войти в Firefox Account';
+  const le = ui.loginError || '';
+  if (loginErr) { loginErr.textContent = le; loginErr.classList.toggle('hidden', !le); }
+  if (!coreOk) { if (loginBox) loginBox.classList.add('hidden'); }
+}
+
+async function refreshVpnState(silent) {
+  const ui = state.vpnUi;
+  if (!silent) { ui.loading = true; renderVpn(); }
+  try {
+    const st = await api.vpn.state();
+    if (st) { state.vpn = st; ui.loaded = true; ui.loadError = ''; }
+  } catch (e) {
+    ui.loadError = e.message || String(e);
+    if (!silent) toast('Не удалось запустить встроенный VPN: ' + (e.message || e), 'error', 7000);
+  } finally {
+    ui.loading = false;
+    renderVpn();
+  }
+}
+
+function openVpnPanel() {
+  const ui = state.vpnUi;
+  ui.open = true;
+  renderVpn();
+  if (!ui.loaded && !ui.loading) refreshVpnState(false);
+  else if (ui.loaded) refreshVpnState(true);
+}
+
+function closeVpnPanel() {
+  state.vpnUi.open = false;
+  renderVpn();
+}
+
+async function vpnTogglePower() {
+  const ui = state.vpnUi;
+  const st = state.vpn;
+  if (!st || ui.powerBusy || ui.loginBusy || ui.signinBusy) return;
+  if (!st.available) { toast('Ядро Arman VPN не найдено', 'error', 6000); return; }
+  if (!st.enabled) {
+    if (!st.account) {
+      ui.loginError = '';
+      renderVpn();
+      const em = $('#vpnEmail');
+      if (em) { try { em.focus(); } catch {} }
+      toast('Сначала войдите в аккаунт Firefox Account', 'info', 4200);
+      return;
+    }
+  }
+  ui.powerBusy = true;
+  renderVpn();
+  try {
+    const next = await api.vpn.power(!st.enabled);
+    if (next) state.vpn = next;
+    toast(!st.enabled ? 'VPN для лаунчера включён' : 'VPN для лаунчера выключен', 'success', 3200);
+  } catch (e) {
+    toast(e.message || String(e), 'error', 6500);
+    try { const st2 = await api.vpn.state(); if (st2) state.vpn = st2; } catch {}
+  } finally {
+    ui.powerBusy = false;
+    renderVpn();
+  }
+}
+
+async function vpnSubmitLogin() {
+  const ui = state.vpnUi;
+  if (ui.loginBusy) return;
+  const email = String(($('#vpnEmail') && $('#vpnEmail').value) || '').trim();
+  const pass = String(($('#vpnPassword') && $('#vpnPassword').value) || '');
+  if (!email || !email.includes('@')) { ui.loginError = 'Введите email от Firefox Account'; renderVpn(); return; }
+  if (!pass) { ui.loginError = 'Введите пароль от Firefox Account'; renderVpn(); return; }
+  ui.loginError = '';
+  ui.loginBusy = true;
+  ui.signinError = '';
+  ui.signinKey = '';
+  renderVpn();
+  try {
+    const sn = await api.vpn.signinStart(email, pass);
+    if (!state.vpn) state.vpn = {};
+    if (sn) state.vpn.signin = sn;
+    state.vpn.signinNotice = '';
+    const pw = $('#vpnPassword'); if (pw) pw.value = '';
+  } catch (e) {
+    ui.loginError = e.message || String(e);
+  } finally {
+    ui.loginBusy = false;
+    renderVpn();
+  }
+  if (state.vpn && state.vpn.signin && state.vpn.signin.step === 'done') refreshVpnState(true);
+}
+
+async function vpnSubmitSignin() {
+  const ui = state.vpnUi;
+  const st = state.vpn;
+  const sn = st && st.signin;
+  if (!sn || !sn.id || ui.signinBusy) return;
+  let val = '';
+  if (sn.step === 'need_email_link') {
+    val = 'ok';
+  } else {
+    const inp = $('#vpnSigninValue');
+    val = String((inp && inp.value) || '').trim();
+    if (!val) { ui.signinError = 'Введите код подтверждения'; renderVpn(); return; }
+  }
+  ui.signinError = '';
+  ui.signinBusy = true;
+  renderVpn();
+  try {
+    const upd = await api.vpn.signinAnswer(sn.id, val);
+    if (state.vpn && upd) state.vpn.signin = upd;
+    const inp = $('#vpnSigninValue'); if (inp) inp.value = '';
+    ui.signinKey = '';
+    ui.signinError = '';
+  } catch (e) {
+    ui.signinError = e.message || String(e);
+  } finally {
+    ui.signinBusy = false;
+    renderVpn();
+  }
+  if (state.vpn && state.vpn.signin && state.vpn.signin.step === 'done') refreshVpnState(true);
+}
+
+async function vpnCancelSignin() {
+  const ui = state.vpnUi;
+  if (ui.signinBusy) return;
+  const sn = state.vpn && state.vpn.signin;
+  ui.signinBusy = true;
+  renderVpn();
+  try {
+    const next = await api.vpn.signinCancel((sn && sn.id) || '');
+    if (next) state.vpn = next;
+    ui.signinError = '';
+    ui.signinKey = '';
+    ui.loginError = '';
+  } catch (e) {
+    toast(e.message || String(e), 'error', 6000);
+  } finally {
+    ui.signinBusy = false;
+    renderVpn();
+  }
+}
+
+async function vpnRetry() {
+  const ui = state.vpnUi;
+  if (ui.powerBusy) return;
+  ui.powerBusy = true;
+  renderVpn();
+  try {
+    const st = await api.vpn.retry();
+    if (st) state.vpn = st;
+  } catch (e) {
+    toast(e.message || String(e), 'error', 6000);
+  } finally {
+    ui.powerBusy = false;
+    renderVpn();
+  }
+}
+
+async function vpnLogout() {
+  const st = state.vpn;
+  const acc = st && st.account;
+  if (!acc || !acc.id) return;
+  const ok = await uiConfirm({
+    title: 'Выйти из аккаунта VPN?',
+    text: `Аккаунт ${acc.email} будет удалён из встроенного VPN лаунчера, VPN выключится.`,
+    confirm: 'Выйти',
+    danger: true,
+  });
+  if (!ok) return;
+  const ui = state.vpnUi;
+  ui.powerBusy = true;
+  renderVpn();
+  try {
+    const next = await api.vpn.removeAccount(acc.id);
+    if (next) state.vpn = next;
+    ui.loginError = '';
+    ui.signinError = '';
+    ui.signinKey = '';
+  } catch (e) {
+    toast(e.message || String(e), 'error', 6000);
+  } finally {
+    ui.powerBusy = false;
+    renderVpn();
+  }
+}
+
+function bindVpn() {
+  on('#vpnFab', 'click', () => {
+    if (state.vpnUi.open) closeVpnPanel();
+    else openVpnPanel();
+  });
+  on('#vpnClose', 'click', closeVpnPanel);
+  on('#vpnPowerBtn', 'click', vpnTogglePower);
+  on('#vpnLoginBtn', 'click', vpnSubmitLogin);
+  on('#vpnPassword', 'keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); vpnSubmitLogin(); }
+  });
+  on('#vpnEmail', 'keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const pw = $('#vpnPassword');
+      if (pw && pw.value) vpnSubmitLogin();
+      else if (pw) { try { pw.focus(); } catch {} }
+    }
+  });
+  on('#vpnSigninConfirm', 'click', vpnSubmitSignin);
+  on('#vpnSigninValue', 'keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); vpnSubmitSignin(); }
+  });
+  on('#vpnSigninCancel', 'click', vpnCancelSignin);
+  on('#vpnRetryBtn', 'click', vpnRetry);
+  on('#vpnLogoutBtn', 'click', vpnLogout);
+  on('#vpnSiteLink', 'click', () => {
+    try { api.shell.openExternal('https://github.com/armanlife/arman-vpn-client'); } catch {}
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.vpnUi.open) closeVpnPanel();
+  });
+  api.on('vpn:changed', (s) => {
+    if (s) { state.vpn = s; state.vpnUi.loaded = true; state.vpnUi.loadError = ''; }
+    renderVpn();
+  });
+  renderVpn();
+}
 
 /* ---------- Старт ---------- */
 
@@ -10343,6 +10801,7 @@ async function init() {
   bindOpenCode();
   bindUpdates();
   bindSettings();
+  bindVpn();
   bindMigration();
   bindPerf();
   bindAppEvents();

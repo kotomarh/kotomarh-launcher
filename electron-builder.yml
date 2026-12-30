@@ -11,6 +11,13 @@ files:
   - "!**/*.md"
 asar: true
 compression: normal
+extraResources:
+  - from: vendor/arman-vpn-core.exe
+    to: vpn/arman-vpn-core.exe
+  - from: vendor/ARMAN-VPN-LICENSE.txt
+    to: vpn/ARMAN-VPN-LICENSE.txt
+  - from: vendor/ARMAN-VPN-README.txt
+    to: vpn/ARMAN-VPN-README.txt
 win:
   target:
     - target: portable

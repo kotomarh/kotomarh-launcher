@@ -23,6 +23,7 @@ if (profileArg) {
 const bus = require('./lib/bus');
 const settings = require('./lib/settings');
 const proxy = require('./lib/proxy');
+const vpn = require('./lib/vpn');
 const mods = require('./lib/mods');
 const packs = require('./lib/packs');
 const catalog = require('./lib/catalog');
@@ -206,6 +207,20 @@ function registerIpc() {
       : settings.getSettings().proxyUrl;
     return proxy.test(url);
   }));
+
+  ipcMain.handle('vpn:state', wrap(async () => vpn.state()));
+  ipcMain.handle('vpn:power', wrap(async (on) => vpn.power(!!on)));
+  ipcMain.handle('vpn:signinStart', wrap(async (args) => {
+    const a = args && typeof args === 'object' ? args : {};
+    return vpn.signinStart(a.email, a.password);
+  }));
+  ipcMain.handle('vpn:signinAnswer', wrap(async (args) => {
+    const a = args && typeof args === 'object' ? args : {};
+    return vpn.signinAnswer(a.id, a.value);
+  }));
+  ipcMain.handle('vpn:signinCancel', wrap(async (id) => vpn.signinCancel(id)));
+  ipcMain.handle('vpn:removeAccount', wrap(async (id) => vpn.removeAccount(id)));
+  ipcMain.handle('vpn:retry', wrap(async () => vpn.retry()));
 
   // ---------- Скачивание и переименование версий Minecraft ----------
   ipcMain.handle('versions:list', wrap(async (opts) => versions.listDownloadable(opts || {})));
@@ -743,7 +758,7 @@ function setupBus() {
   const forward = [
     'mods:changed', 'packs:identified', 'catalog:progress', 'boost:progress', 'ai:event',
     'launch:event', 'launch:changed', 'social:event', 'server:changed', 'groups:changed',
-    'updates:changed',
+    'updates:changed', 'vpn:changed',
     'perf:sample', 'perf:state', 'perf:saved',
   ];
   for (const ch of forward) {
@@ -935,6 +950,7 @@ if (!gotLock) {
     try { server.init(); } catch {}
     try { social.init(game.getStatus(), server.getStatus()); } catch (e) { console.error('[social] init:', e && e.message); }
     try { groups.init(); } catch (e) { console.error('[groups] init:', e && e.message); }
+    try { vpn.init(); } catch (e) { console.error('[vpn] init:', e && e.message); }
     try { updater.init(); } catch (e) { console.error('[updater] init:', e && e.message); }
     setTimeout(() => {
       catalog.identifyInstalled(true).catch(() => {});
@@ -961,6 +977,7 @@ if (!gotLock) {
     try { perf.shutdown(); } catch {}
     try { groups.shutdown(); } catch {}
     try { social.shutdown(); } catch {}
+    try { vpn.shutdown(); } catch {}
     try { updater.shutdown(); } catch {}
   });
 }

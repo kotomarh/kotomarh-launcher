@@ -26,6 +26,15 @@ contextBridge.exposeInMainWorld('api', {
     pickMcDir: () => invoke('settings:pickMcDir'),
     testProxy: (url) => invoke('settings:testProxy', url),
   },
+  vpn: {
+    state: () => invoke('vpn:state'),
+    power: (on) => invoke('vpn:power', !!on),
+    signinStart: (email, password) => invoke('vpn:signinStart', { email, password }),
+    signinAnswer: (id, value) => invoke('vpn:signinAnswer', { id, value }),
+    signinCancel: (id) => invoke('vpn:signinCancel', id),
+    removeAccount: (id) => invoke('vpn:removeAccount', id),
+    retry: () => invoke('vpn:retry'),
+  },
   versions: {
     list: (opts) => invoke('versions:list', opts || {}),
     install: (id, opts) => invoke('versions:install', id, opts || {}),
