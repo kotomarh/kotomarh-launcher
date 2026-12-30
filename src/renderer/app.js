@@ -60,7 +60,7 @@ function debounce(fn, ms) {
 /* ---------- Состояние ---------- */
 
 function makeCatalogState() {
-  return { query: '', sort: 'relevance', offset: 0, limit: 12, hits: [], total: 0, loaded: false, loading: false, seq: 0, installing: new Set() };
+  return { query: '', sort: 'relevance', source: 'all', offset: 0, limit: 12, hits: [], total: 0, loaded: false, loading: false, seq: 0, installing: new Set(), warnings: [] };
 }
 
 const state = {
@@ -96,6 +96,10 @@ const state = {
   social: {
     data: null, loading: false, busy: false, chatOpen: false, chatWith: null, messages: [],
     profileWith: null, menuWith: null, join: null, joinBusy: false,
+  },
+  groups: {
+    data: null, loading: false, dirty: false, busyWorld: '', chatFor: '', knownInvites: null,
+    cheats: {}, menuWorld: null, share: { builds: [] }, mod: null,
   },
   accounts: { menuOpen: false, busy: false },
   migration: {
@@ -150,6 +154,7 @@ const PAGE_TITLES = {
   packs: 'Ресурс-паки',
   skins: 'Скины и плащи',
   friends: 'Друзья',
+  groups: 'Группы',
   boost: 'Многопоток',
   analytics: 'Аналитика',
   ai: 'ИИ-помощник',
@@ -215,6 +220,7 @@ function navigate(page) {
   if (page === 'skins') loadSkins();
   if (page === 'home') loadServer();
   if (page === 'friends') loadSocial();
+  if (page === 'groups') loadGroups(); else closeGroupWorldMenu();
   if (page === 'boost') { refreshBoost(); refreshFps(); }
   if (page === 'analytics') refreshPerf();
   if (page === 'ai') {
@@ -1401,6 +1407,8 @@ async function loadServer() {
     if (p) p.value = String(Number(s.serverPort) || 25565);
     const m = $('#srvMem');
     if (m) m.value = String(Number(s.serverMemMb) || 0);
+    const c = $('#srvCheats');
+    if (c) c.checked = s.serverCheats === true;
   }
   renderHomeServer();
   loadServerLog();
@@ -1521,11 +1529,18 @@ function renderHomeServer() {
     if (txt) txt.textContent = state.server.busy ? 'Запускаю…' : 'Запустить сервер';
   }
   const busyInputs = active || state.server.busy;
-  for (const id of ['#srvWorld', '#srvPort', '#srvMem']) {
+  for (const id of ['#srvWorld', '#srvPort', '#srvMem', '#srvCheats']) {
     const el = $(id);
     if (el && id !== '#srvWorld') el.disabled = busyInputs;
   }
   if (sel) sel.disabled = busyInputs || !worlds.length;
+  const chk = $('#srvCheats');
+  const chkTxt = $('#srvCheatsText');
+  if (chk && chkTxt) {
+    const on = active ? !!st.cheats : !!chk.checked;
+    chkTxt.textContent = on ? 'Вкл.' : 'Выкл.';
+    chkTxt.classList.toggle('on', on);
+  }
 
   // Прогресс установки/запуска/остановки
   const prog = $('#srvProgress');
@@ -1574,6 +1589,13 @@ function renderHomeServer() {
     if (pl) {
       pl.textContent = `${players.length} / ${Number(st.maxPlayers) || 20}`;
       pl.title = players.length ? players.join(', ') : 'Пока никто не подключился';
+    }
+    const rc = $('#srvRunCheats');
+    if (rc) {
+      rc.textContent = st.cheats ? 'Вкл.' : 'Выкл.';
+      rc.title = st.cheats
+        ? 'Читы включены: команды и права оператора доступны всем игрокам'
+        : 'Читы выключены: команды и оператор недоступны';
     }
     const addr = $('#srvRunAddr');
     if (addr) addr.textContent = a.friendAddr || `порт ${a.port} (адрес определяется…)`;
@@ -1652,12 +1674,13 @@ async function startServerFromHome() {
   }
   const memSel = $('#srvMem');
   const memMb = memSel ? (Number(memSel.value) || 0) : 0;
+  const cheats = !!($('#srvCheats') && $('#srvCheats').checked);
   state.server.busy = true;
   state.server.error = '';
   state.server.world = world;
   renderHomeServer();
   try {
-    const st = await api.server.start({ world, port, memMb });
+    const st = await api.server.start({ world, port, memMb, cheats });
     state.server.status = st;
     state.server.loaded = true;
     toast('Сервер запускается. Как только он будет готов, друзья увидят кнопку подключения.', 'info', 5200);
@@ -1715,6 +1738,13 @@ function bindServer() {
   });
   on('#srvMem', 'change', (e) => {
     api.settings.update({ serverMemMb: Number(e.target.value) || 0 }).catch(() => {});
+  });
+  on('#srvCheats', 'change', (e) => {
+    const on = !!e.target.checked;
+    if (state.info && state.info.settings) state.info.settings.serverCheats = on;
+    const txt = $('#srvCheatsText');
+    if (txt) { txt.textContent = on ? 'Вкл.' : 'Выкл.'; txt.classList.toggle('on', on); }
+    api.settings.update({ serverCheats: on }).catch(() => {});
   });
   on('#btnServerRefresh', 'click', () => refreshServerFromHome());
   on('#btnServerStart', 'click', () => startServerFromHome());
@@ -2439,6 +2469,8 @@ const catalogBase = (ctx) => {
   return `Minecraft${mc ? ' ' + mc : ''}${ld ? ' · ' + ld : ''}`;
 };
 
+const CATALOG_SOURCE_LABEL = { all: 'Modrinth + CurseForge', modrinth: 'Modrinth', curseforge: 'CurseForge' };
+
 const CATALOG_DEFS = {
   mod: {
     kind: 'mod',
@@ -2448,7 +2480,7 @@ const CATALOG_DEFS = {
     loadingText: 'Загружаю моды с Modrinth…',
     base: (ctx) => catalogBase(ctx),
     state: () => state.catalog,
-    el: { grid: '#catalogGrid', more: '#btnCatalogMore', summary: '#catalogSummary', input: '#catalogQuery', sort: '#catalogSort', btnSearch: '#btnCatalogSearch' },
+    el: { grid: '#catalogGrid', more: '#btnCatalogMore', summary: '#catalogSummary', input: '#catalogQuery', sort: '#catalogSort', btnSearch: '#btnCatalogSearch', source: '#catalogSource' },
   },
   shader: {
     kind: 'shader',
@@ -2527,11 +2559,12 @@ function projHtml(def, h) {
       ? `<button class="btn btn-sm btn-installed" data-install="${esc(h.projectId)}" title="Нажмите, чтобы обновить, переустановить${extra}">${icon('check')}<span>Установлен</span></button>`
       : `<button class="btn btn-sm btn-primary" data-install="${esc(h.projectId)}" title="Установить${extra}">${icon('download')}<span>Установить</span></button>`;
   const sub = [h.author, h.installed ? `стоит ${h.installed}` : ''].filter(Boolean).join(' · ');
+  const srcBadge = h.source === 'curseforge' ? '<span class="proj-src" title="Источник: CurseForge">CurseForge</span>' : '';
   return `<div class="card proj" data-project="${esc(h.projectId)}">
     <div class="proj-top">
       <button class="proj-icon-wrap" data-details title="Подробнее: описание, скриншоты, характеристики">${iconHtml}</button>
       <div class="proj-title-wrap">
-        <div class="proj-title" data-details title="${esc(h.title)} — подробнее">${esc(h.title)}</div>
+        <div class="proj-title" data-details title="${esc(h.title)} — подробнее">${esc(h.title)}${srcBadge}</div>
         <div class="proj-author">${esc(sub)}</div>
       </div>
     </div>
@@ -2549,9 +2582,11 @@ function renderCatalog(def, res) {
   const more = $(def.el.more);
   const q = c.query.trim();
   const ctx = (res && res.context) || {};
-  const base = def.base(ctx);
+  const srcNote = def.kind === 'mod' ? ` · ${CATALOG_SOURCE_LABEL[ctx.source || c.source || 'all'] || 'Modrinth + CurseForge'}` : '';
+  const base = def.base(ctx) + srcNote;
   if (q) setCatalogSummary(def, `Найдено ${fmtNum(c.total)} ${def.titleGen} по запросу «${q}» · ${base}`);
   else setCatalogSummary(def, `Популярные ${def.title} · ${base} · всего ${fmtNum(c.total)}`);
+  if (c.warnings && c.warnings.length) toast(c.warnings.join('\n'), 'warn', 6500);
   if (!c.hits.length) {
     grid.innerHTML = '<div class="empty">Ничего не найдено. Попробуйте изменить запрос или сортировку.</div>';
   } else {
@@ -2576,13 +2611,14 @@ async function searchCatalog(def, reset, opts = {}) {
   }
   c.loading = true;
   const seq = ++c.seq;
-  if (!opts.silent) setCatalogSummary(def, 'Загрузка каталога Modrinth…', true);
+  if (!opts.silent) setCatalogSummary(def, 'Загрузка каталога…', true);
   try {
-    const res = await api.catalog.search({ kind: def.kind, query: c.query, sort: c.sort, offset: reset ? 0 : c.offset, limit: c.limit });
+    const res = await api.catalog.search({ kind: def.kind, query: c.query, sort: c.sort, source: def.kind === 'mod' ? (c.source || 'all') : 'modrinth', offset: reset ? 0 : c.offset, limit: c.limit });
     if (seq !== c.seq) return;
     c.total = res.total;
     c.hits = reset ? res.hits : c.hits.concat(res.hits);
     c.offset = c.hits.length;
+    c.warnings = Array.isArray(res.warnings) ? res.warnings : [];
     c.loaded = true;
     renderCatalog(def, res);
   } catch (e) {
@@ -2606,7 +2642,7 @@ async function onCatalogInstall(def, btn) {
   if (card) card.outerHTML = projHtml(def, hit);
   let addedFile = '';
   try {
-    const res = await api.catalog.install({ projectId: pid, slug: hit.slug, title: hit.title, kind: def.kind });
+    const res = await api.catalog.install({ projectId: pid, slug: hit.slug, title: hit.title, kind: def.kind, source: hit.source === 'curseforge' ? 'curseforge' : '' });
     const main = res.installed.find((x) => x.projectId === pid);
     if (main) {
       hit.installed = main.versionNumber;
@@ -2706,13 +2742,30 @@ function bindCatalog(def) {
     searchCatalog(def, true);
   });
   on(def.el.more, 'click', () => searchCatalog(def, false));
+  const srcEl = def.el.source ? $(def.el.source) : null;
+  if (srcEl) {
+    const syncSrc = () => {
+      const cur = c().source || 'all';
+      srcEl.querySelectorAll('button[data-source]').forEach((b) => b.classList.toggle('active', (b.dataset.source || 'all') === cur));
+    };
+    syncSrc();
+    on(srcEl, 'click', (e) => {
+      const b = e.target.closest('button[data-source]');
+      if (!b) return;
+      const v = b.dataset.source || 'all';
+      if ((c().source || 'all') === v) return;
+      c().source = v;
+      syncSrc();
+      searchCatalog(def, true);
+    });
+  }
   on(def.el.grid, 'click', (e) => {
     const det = e.target.closest('[data-details]');
     if (det) {
       const card = det.closest('.proj');
       const pid = card && card.dataset.project;
       const hit = c().hits.find((h) => h.projectId === pid);
-      if (hit) openDetails({ kind: def.kind, projectId: hit.projectId, slug: hit.slug });
+      if (hit) openDetails({ kind: def.kind, projectId: hit.projectId, slug: hit.slug, source: hit.source || 'modrinth' });
       return;
     }
     const btn = e.target.closest('button[data-install]');
@@ -6354,6 +6407,7 @@ function bindAppEvents() {
     renderOpenCodeUi();
   });
   api.on('social:event', handleSocialEvent);
+  api.on('groups:changed', handleGroupsChanged);
   api.on('perf:sample', onPerfSample);
   api.on('perf:state', onPerfState);
   api.on('perf:saved', onPerfSaved);
@@ -7032,7 +7086,16 @@ function renderSocial() {
     const b = me.build || {};
     const stats = me.stats || {};
     const msrv = me.server || {};
-    st.innerHTML = `<span class="chip online">в сети</span>` +
+    const relay = d.relay || {};
+    let statusChip;
+    if (relay.quotaBlocked) {
+      statusChip = `<span class="chip warn" title="${esc(relay.error || 'Публичный релей ntfy.sh временно ограничил отправку')}. Друзья увидят ваш статус после сброса лимита.">релей ограничен</span>`;
+    } else if (d.relayOk === false) {
+      statusChip = `<span class="chip warn" title="${esc(relay.error || 'Не удалось отправить статус на релей')}">статус не отправлен</span>`;
+    } else {
+      statusChip = `<span class="chip online">в сети</span>`;
+    }
+    st.innerHTML = statusChip +
       `<span class="chip">${esc(b.buildName || 'сборка')} · MC ${esc(b.mc || '?')}${b.loader ? ' · ' + esc(b.loader) + (b.loaderVersion ? ' ' + esc(b.loaderVersion) : '') : ''}</span>` +
       `<span class="chip">${b.modsCount || 0} модов</span>` +
       `<span class="chip">наиграно ${esc(fmtPlaytime(stats.totalSec || 0))}</span>` +
@@ -8001,7 +8064,7 @@ const KIND_LABEL = { mod: 'Мод', shader: 'Шейдер-пак', resourcepack:
 const SIDE_LABEL = { required: 'обязателен', optional: 'опционально', unsupported: 'не поддерживается', unknown: 'неизвестно' };
 
 function detailsCacheKey(args) {
-  return [args.kind || 'mod', args.projectId || '', args.slug || '', args.fileName || ''].join('|');
+  return [args.kind || 'mod', args.projectId || '', args.slug || '', args.fileName || '', args.source || ''].join('|');
 }
 
 function fmtDateRu(iso) {
@@ -8048,7 +8111,7 @@ function resetDetailsVersions() {
 /** Загружает ВСЕ версии проекта Modrinth для выбора нужной (включая старые и для других версий игры). */
 async function loadDetailsVersions(d) {
   const vst = state.details.versions;
-  if (!d || d.source !== 'modrinth' || !d.projectId) return;
+  if (!d || (d.source !== 'modrinth' && d.source !== 'curseforge') || !d.projectId) return;
   const req = ++vst.reqId;
   vst.items = [];
   vst.selectedId = '';
@@ -8058,7 +8121,7 @@ async function loadDetailsVersions(d) {
   state.details._keepScroll = true;
   if (state.details.data === d) renderDetails();
   try {
-    const res = await api.catalog.versions({ projectId: d.projectId, slug: d.slug || '', kind: d.kind });
+    const res = await api.catalog.versions({ projectId: d.projectId, slug: d.slug || '', kind: d.kind, source: d.source });
     if (req !== state.details.versions.reqId || state.details.data !== d || !state.details.open) return;
     const items = (res && Array.isArray(res.items)) ? res.items : [];
     vst.items = items;
@@ -8155,10 +8218,11 @@ function renderDetails() {
 
   const chips = [`<span class="chip ok">${esc(kindLabel)}</span>`];
   if (d.source === 'modrinth') chips.push('<span class="chip">Modrinth</span>');
+  else if (d.source === 'curseforge') chips.push('<span class="chip">CurseForge</span>');
   if (d.installed) {
     const v = d.installed.version ? ` ${esc(d.installed.version)}` : '';
     chips.push(d.installed.enabled ? `<span class="chip ok">установлен${v}</span>` : `<span class="chip">установлен, выключен${v}</span>`);
-  } else if (d.source === 'modrinth') {
+  } else if (d.source === 'modrinth' || d.source === 'curseforge') {
     chips.push('<span class="chip">не установлен</span>');
   }
   if (Number(d.downloads) > 0) chips.push(`<span class="chip" title="Скачиваний">↓ ${fmtNum(d.downloads)}</span>`);
@@ -8186,7 +8250,7 @@ function renderDetails() {
   const blocks = showOrig ? (d.originals || []) : (d.blocks || []);
   const blocksHtml = detailsBlocksHtml(blocks);
   const isRuOnly = d.description && CYR_RE.test(d.description);
-  const toggleHtml = d.source === 'modrinth' && (d.translated || (d.description && d.description !== d.descriptionRu))
+  const toggleHtml = (d.source === 'modrinth' || d.source === 'curseforge') && (d.translated || (d.description && d.description !== d.descriptionRu))
     ? `<div class="details-translate-row">
         <span class="chip ${showOrig ? '' : 'ok'}">${showOrig ? 'оригинал (английский)' : 'переведено автоматически'}</span>
         <button class="btn btn-ghost btn-sm" id="detailsToggleOrig">${showOrig ? 'Показать перевод' : 'Показать оригинал'}</button>
@@ -8216,6 +8280,8 @@ function renderDetails() {
   const links = [];
   const modrinthUrl = d.source === 'modrinth' && d.slug ? `https://modrinth.com/${d.kind === 'resourcepack' ? 'resourcepack' : d.kind}/${encodeURIComponent(d.slug)}` : '';
   if (modrinthUrl) links.push(`<a class="btn btn-ghost btn-sm" href="${esc(modrinthUrl)}" target="_blank" rel="noreferrer">${icon('external')}Modrinth</a>`);
+  const cfUrl = d.source === 'curseforge' && d.slug ? `https://www.curseforge.com/minecraft/mc-mods/${encodeURIComponent(d.slug)}` : '';
+  if (cfUrl) links.push(`<a class="btn btn-ghost btn-sm" href="${esc(cfUrl)}" target="_blank" rel="noreferrer">${icon('external')}CurseForge</a>`);
   if (d.sourceUrl) links.push(`<a class="btn btn-ghost btn-sm" href="${esc(d.sourceUrl)}" target="_blank" rel="noreferrer">${icon('external')}Исходники</a>`);
   if (d.issuesUrl) links.push(`<a class="btn btn-ghost btn-sm" href="${esc(d.issuesUrl)}" target="_blank" rel="noreferrer">${icon('external')}Проблемы</a>`);
   if (d.wikiUrl) links.push(`<a class="btn btn-ghost btn-sm" href="${esc(d.wikiUrl)}" target="_blank" rel="noreferrer">${icon('external')}Вики</a>`);
@@ -8223,7 +8289,8 @@ function renderDetails() {
 
   // Выбор версии для установки: показываем все версии проекта (моды, шейдеры, ресурс-паки).
   let versionsHtml = '';
-  if (d.source === 'modrinth' && d.projectId) {
+  if ((d.source === 'modrinth' || d.source === 'curseforge') && d.projectId) {
+    const srcName = d.source === 'curseforge' ? 'CurseForge' : 'Modrinth';
     const vst = st.versions || {};
     const items = vst.items || [];
     const inst = d.installed;
@@ -8231,7 +8298,7 @@ function renderDetails() {
     const sel = items.find((v) => v.versionId === vst.selectedId) || null;
     let rowsHtml = '';
     if (vst.loading) {
-      rowsHtml = `<div class="dv-state"><span class="spinner"></span><span>Загружаю все версии с Modrinth…</span></div>`;
+      rowsHtml = `<div class="dv-state"><span class="spinner"></span><span>Загружаю все версии с ${srcName}…</span></div>`;
     } else if (vst.error) {
       rowsHtml = `<div class="dv-state dv-error">${icon('alert')}<span>Не удалось загрузить список версий: ${esc(vst.error)}</span><button class="btn btn-ghost btn-sm" type="button" data-details-versions-retry="1">Повторить</button></div>`;
     } else if (!items.length) {
@@ -8272,7 +8339,7 @@ function renderDetails() {
       <div class="dv-head">
         <div>
           <h4>Все версии <span class="badge${vst.loaded && items.length ? ' ok' : ''}">${vst.loaded ? items.length : '…'}</span></h4>
-          <p class="field-hint">Здесь все версии, которые есть у проекта на Modrinth — включая старые и для другой версии Minecraft. Выберите нужную и установите.</p>
+          <p class="field-hint">Здесь все версии, которые есть у проекта на ${srcName} — включая старые и для другой версии Minecraft. Выберите нужную и установите.</p>
         </div>
       </div>
       ${rowsHtml}
@@ -8333,7 +8400,7 @@ async function installFromDetails(btn) {
   }
   try {
     const res = await api.catalog.install({
-      projectId: d.projectId, slug: d.slug, title: d.title, kind: d.kind,
+      projectId: d.projectId, slug: d.slug, title: d.title, kind: d.kind, source: d.source === 'curseforge' ? 'curseforge' : '',
       versionId: selected.versionId, versionNumber: selected.versionNumber,
     });
     const main = (res.installed || []).find((x) => x.projectId === d.projectId);
@@ -9250,6 +9317,740 @@ function bindSkins() {
   if (!lib) { renderSkins(); renderSkinCatalog(); }
 }
 
+/* ---------- Группы ---------- */
+
+function groupsData() { return state.groups.data; }
+
+function groupsFmtTime(ts) {
+  try {
+    return new Date(Number(ts) || 0).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  } catch { return ''; }
+}
+
+function groupsFmtWhen(ts) {
+  const t = Number(ts) || 0;
+  if (!t) return '—';
+  try {
+    const d = new Date(t);
+    const now = new Date();
+    if (d.toDateString() === now.toDateString()) return groupsFmtTime(t);
+    return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }) + ' ' + groupsFmtTime(t);
+  } catch { return '—'; }
+}
+
+async function loadGroups(silent) {
+  if (state.groups.loading) { state.groups.dirty = true; return; }
+  state.groups.loading = true;
+  try {
+    const res = await api.groups.state();
+    state.groups.data = res;
+    if (state.groups.knownInvites === null) {
+      state.groups.knownInvites = new Set((res.invites || []).map((i) => i.gid));
+    } else {
+      for (const inv of res.invites || []) {
+        if (!state.groups.knownInvites.has(inv.gid)) {
+          state.groups.knownInvites.add(inv.gid);
+          toast(`Вас пригласили в группу «${inv.name}» (${inv.fromNick || 'друг'}) — откройте вкладку «Группы»`, 'info', 7000);
+        }
+      }
+    }
+    renderGroups();
+    if (state.page === 'groups' && res.activeId) {
+      const act = (res.groups || []).find((g) => g.id === res.activeId);
+      if (act && act.unread) api.groups.setActive(act.id).catch(() => {});
+    }
+  } catch (e) {
+    if (!silent) toast('Не удалось загрузить группы: ' + (e.message || e), 'error', 6000);
+  } finally {
+    state.groups.loading = false;
+    if (state.groups.dirty) { state.groups.dirty = false; loadGroups(true); }
+  }
+}
+
+function groupNavBadge(d) {
+  const unread = (d.groups || []).reduce((a, g) => a + (Number(g.unread) || 0), 0);
+  const total = unread + (d.invites || []).length;
+  const nb = $('#navGroupsCount');
+  if (nb) nb.textContent = total > 0 ? (total > 99 ? '99+' : String(total)) : '';
+}
+
+function renderGroups() {
+  const d = groupsData();
+  if (!d) return;
+  const groups = d.groups || [];
+  const active = groups.find((g) => g.id === d.activeId) || null;
+  groupNavBadge(d);
+
+  const invEl = $('#groupInvites');
+  if (invEl) {
+    invEl.innerHTML = (d.invites || []).map((inv) => `<div class="group-invite">
+      <div class="group-invite-title">${esc(inv.name || 'Группа')}</div>
+      <div class="group-invite-sub">Приглашение от ${esc(inv.fromNick || inv.ownerNick || 'друга')} · участников: ${(inv.members || []).length}</div>
+      <div class="group-invite-actions">
+        <button class="btn btn-primary btn-sm" data-invite-respond="accept" data-gid="${esc(inv.gid)}">Принять</button>
+        <button class="btn btn-ghost btn-sm" data-invite-respond="decline" data-gid="${esc(inv.gid)}">Отклонить</button>
+      </div>
+    </div>`).join('');
+  }
+
+  const listEl = $('#groupList');
+  if (listEl) {
+    listEl.innerHTML = groups.map((g) => {
+      const letter = (g.name || '?').trim().slice(0, 1).toUpperCase();
+      return `<button class="group-item ${g.id === d.activeId ? 'active' : ''}" data-group-open="${esc(g.id)}" title="${esc(g.name)}">
+        <span class="group-item-avatar">${esc(letter)}</span>
+        <span class="group-item-body">
+          <span class="group-item-name">${esc(g.name)}</span>
+          <span class="group-item-sub">${g.members.length} уч. · ${g.worlds.length} мир.</span>
+        </span>
+        ${g.unread ? `<span class="group-item-badge">${g.unread > 99 ? '99+' : g.unread}</span>` : ''}
+      </button>`;
+    }).join('');
+  }
+  const emptyEl = $('#groupsEmpty');
+  if (emptyEl) emptyEl.classList.toggle('hidden', groups.length > 0);
+  const noActive = $('#groupsNoActive');
+  if (noActive) noActive.classList.toggle('hidden', !!active);
+  const actEl = $('#groupsActive');
+  if (actEl) actEl.classList.toggle('hidden', !active);
+  if (!active) return;
+
+  const roleEl = $('#groupRole');
+  if (roleEl) roleEl.textContent = active.isOwner ? 'Вы владелец группы' : `Владелец: ${active.ownerNick || '—'}`;
+  const titleEl = $('#groupTitle');
+  if (titleEl) titleEl.textContent = active.name;
+  const memEl = $('#groupMembers');
+  if (memEl) {
+    memEl.innerHTML = (active.members || []).map((m) => `<span class="group-member ${m.online ? 'online' : ''}" title="${m.isMe ? 'Это вы' : (m.online ? 'В сети' : 'Не в сети')}">
+      <span class="dot"></span>${esc(m.nick || m.id)}${m.isOwner ? '<span class="owner-star" title="Владелец группы">★</span>' : ''}
+    </span>`).join('');
+  }
+
+  // Миры
+  const worldsEl = $('#groupWorlds');
+  if (worldsEl) {
+    worldsEl.innerHTML = (active.worlds || []).map((w) => groupWorldHtml(active, w)).join('');
+  }
+  const wEmpty = $('#groupWorldsEmpty');
+  if (wEmpty) wEmpty.classList.toggle('hidden', (active.worlds || []).length > 0);
+  const wCount = $('#groupWorldsCount');
+  if (wCount) wCount.textContent = (active.worlds || []).length ? `${active.worlds.length} шт.` : '';
+
+  // Чат
+  const chatHint = $('#groupChatHint');
+  if (chatHint) {
+    const relay = d.relay || {};
+    chatHint.textContent = relay.quotaBlocked ? 'релей ограничен' : `${active.members.length} участн.`;
+  }
+  const msgEl = $('#groupMessages');
+  if (msgEl) {
+    const stick = msgEl.scrollHeight - msgEl.scrollTop - msgEl.clientHeight < 70;
+    const same = state.groups.chatFor === active.id;
+    state.groups.chatFor = active.id;
+    if (!active.messages.length) {
+      msgEl.innerHTML = '<div class="gc-empty">Пока никто не писал. Напишите первым — сообщение увидят все участники группы, даже если лаунчер у них сейчас закрыт.</div>';
+    } else {
+      msgEl.innerHTML = active.messages.map((m) => {
+        const own = m.fromId === d.me.id;
+        const nick = m.nick || (own ? d.me.nick : 'Игрок');
+        return `<div class="gc-msg ${own ? 'own' : ''} ${m.failed ? 'failed' : ''}">
+          <div class="gc-msg-head"><span class="gc-msg-nick">${esc(nick)}</span><span class="gc-msg-time" title="${esc(own ? 'Вы' : m.fromId || '')}">${groupsFmtTime(m.at)}</span></div>
+          <div class="gc-msg-text">${esc(m.text)}</div>
+          ${m.failed ? '<div class="gc-msg-fail">не отправлено — релей недоступен или суточный лимит исчерпан</div>' : ''}
+        </div>`;
+      }).join('');
+    }
+    if (!same || stick) msgEl.scrollTop = msgEl.scrollHeight;
+  }
+}
+
+function groupWorldHtml(g, w) {
+  const st = state.server.status || {};
+  const local = w.local || null;
+  const srvActive = !!(st.active && local && st.world === local.worldName && st.versionId === local.versionId);
+  const key = `${g.id}|${w.id}`;
+  const busy = state.groups.busyWorld === key;
+  const b = w.build || {};
+  const ldName = b.loader && b.loader !== 'vanilla' ? (loaderName(b.loader) || b.loader) : '';
+  const chips = [];
+  chips.push(`<span class="chip">${esc(b.buildName || 'сборка')}</span>`);
+  if (b.mc) chips.push(`<span class="chip">MC ${esc(b.mc)}</span>`);
+  if (ldName) chips.push(`<span class="chip">${esc(ldName)}</span>`);
+  if (w.isMine) chips.push('<span class="chip ok">ваш мир</span>');
+  else if (w.ownerOnline) chips.push(`<span class="chip ok">${esc(w.ownerNick || 'владелец')} в сети</span>`);
+  else chips.push(`<span class="chip warn">${esc(w.ownerNick || 'владелец')} не в сети</span>`);
+  if (srvActive) chips.push('<span class="chip ok">сервер запущен</span>');
+  else if (w.playActive) chips.push(`<span class="chip">▶ играет ${esc(w.playActive.byNick || 'участник')}</span>`);
+
+  const cheats = key in state.groups.cheats ? !!state.groups.cheats[key] : !!((state.info && state.info.settings && state.info.settings.serverCheats));
+
+  let syncHtml = '';
+  const sy = w.sync;
+  if (sy && sy.stage === 'error') {
+    syncHtml = `<div class="gw-sync"><div class="gw-sync-text err">${icon('alert')}<span>${esc(sy.error || 'Ошибка скачивания')}</span></div></div>`;
+  } else if (sy && sy.running) {
+    let text = 'Подготовка…';
+    if (sy.stage === 'queued') text = 'В очереди…';
+    else if (sy.stage === 'connecting') text = 'Подключение к владельцу мира…';
+    else if (sy.stage === 'manifest') text = 'Получаю список файлов…';
+    else if (sy.stage === 'build') text = sy.buildText || 'Подготовка сборки…';
+    else if (sy.stage === 'world') text = `Скачиваю мир · ${fmtBytes(sy.bytes)} из ${fmtBytes(sy.totalBytes)} · ${sy.filesDone}/${sy.filesTotal} файлов`;
+    else if (sy.stage === 'mods') text = `Докачиваю моды · ${fmtBytes(sy.bytes)} из ${fmtBytes(sy.totalBytes)}`;
+    else if (sy.stage === 'done') text = 'Готово';
+    const pct = sy.totalBytes > 0 ? Math.min(100, Math.round((sy.bytes / sy.totalBytes) * 100)) : (sy.filesTotal ? Math.min(100, Math.round((sy.filesDone / sy.filesTotal) * 100)) : 0);
+    syncHtml = `<div class="gw-sync"><div class="gw-sync-text"><span class="spinner"></span><span>${esc(text)}</span></div><div class="gw-bar"><span style="width:${pct}%"></span></div></div>`;
+  } else if (sy && sy.stage === 'done') {
+    syncHtml = `<div class="gw-sync"><div class="gw-sync-text">${icon('check')}<span>Мир и моды синхронизированы</span></div></div>`;
+  }
+
+  const mods = (w.modsAdded || []).map((m) => `<span class="gw-mod-chip added" title="${esc(m.fileName || '')} — добавил ${esc(m.addedByNick || 'участник')}">${esc(m.title || m.fileName)}</span>`).join('');
+
+  let localText;
+  if (srvActive) {
+    localText = `<div class="gw-local">Сервер запущен на порту <b>${esc(String(st.port || 25565))}</b>. Друзья подключаются по вашему адресу Radmin VPN / локальной сети.</div>`;
+  } else if (local) {
+    localText = local.isHost
+      ? `<div class="gw-local">Ваш мир на диске: сборка <b>${esc(local.versionId)}</b> · <b>${esc(local.worldName)}</b></div>`
+      : `<div class="gw-local">Скачан в сборку <b>${esc(local.versionId)}</b> · мир <b>${esc(local.worldName)}</b></div>`;
+  } else {
+    localText = '<div class="gw-local">Мир ещё не скачан на этот компьютер — скачайте его или сразу нажмите «Запустить сервер».</div>';
+  }
+
+  const otherRunning = !!(st.active && !srvActive);
+  const startDisabled = busy || otherRunning;
+  return `<div class="gw-card" data-gid="${esc(g.id)}" data-wid="${esc(w.id)}">
+    <div class="gw-top">
+      <div><div class="gw-title">${esc(w.title)}</div><div class="gw-sub">Владелец: ${esc(w.ownerNick || '—')} · обновлён ${esc(groupsFmtWhen(w.updatedAt))}</div></div>
+      <div class="gw-chips">${chips.join('')}</div>
+    </div>
+    ${mods ? `<div class="gw-mods">${mods}</div>` : ''}
+    ${localText}
+    ${syncHtml}
+    <div class="gw-actions">
+      ${srvActive
+        ? '<button class="btn btn-ghost btn-sm" data-gw-action="stop">Остановить сервер</button>'
+        : `<button class="btn btn-primary btn-sm" data-gw-action="start" ${startDisabled ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Запуск…' : 'Запустить сервер'}</button>
+           <label class="gw-cheat" title="Читы: командные блоки и права оператора каждому зашедшему"><input type="checkbox" data-gw-cheats ${cheats ? 'checked' : ''} ${startDisabled ? 'disabled' : ''}>читы</label>`}
+      ${!w.isMine ? `<button class="btn btn-ghost btn-sm" data-gw-action="sync" ${sy && sy.running ? 'disabled' : ''}>${local ? 'Обновить мир' : 'Скачать мир'}</button>` : ''}
+      <button class="btn btn-ghost btn-sm" data-gw-action="mod" title="Установить мод в сборку мира — у остальных он докачается">Добавить мод</button>
+      <button class="btn btn-ghost btn-sm" data-gw-action="menu" title="Все действия">⋯</button>
+    </div>
+  </div>`;
+}
+
+function openGroupModal(id) {
+  closeGroupWorldMenu();
+  const el = $('#' + id);
+  if (el) el.classList.remove('hidden');
+}
+function closeGroupModal(id) {
+  const el = $('#' + id);
+  if (el) el.classList.add('hidden');
+}
+function closeGroupWorldMenu() {
+  const m = $('#groupWorldMenu');
+  if (m) m.classList.add('hidden');
+  state.groups.menuWorld = null;
+}
+
+function openGroupWorldMenu(x, y, gid, wid) {
+  const d = groupsData();
+  const g = d && (d.groups || []).find((a) => a.id === gid);
+  const w = g && (g.worlds || []).find((a) => a.id === wid);
+  const menu = $('#groupWorldMenu');
+  if (!w || !menu) return;
+  const st = state.server.status || {};
+  const srvActive = !!(st.active && w.local && st.world === w.local.worldName && st.versionId === w.local.versionId);
+  const items = [];
+  if (srvActive) {
+    items.push('<button type="button" data-wm-action="stop">Остановить сервер</button>');
+  } else {
+    items.push('<button type="button" data-wm-action="start-cheats">Запустить сервер с читами</button>');
+    items.push('<button type="button" data-wm-action="start-nocheats">Запустить сервер без читов</button>');
+  }
+  if (!w.isMine) items.push(`<button type="button" data-wm-action="sync">${w.local ? 'Обновить мир и моды' : 'Скачать мир и моды'}</button>`);
+  items.push(`<button type="button" data-wm-action="mod" ${w.isMine ? '' : 'disabled'}>Добавить мод${w.isMine ? '' : ' (только владелец)'}</button>`);
+  menu.innerHTML = items.join('');
+  state.groups.menuWorld = { gid, wid };
+  menu.classList.remove('hidden');
+  menu.style.left = '0px';
+  menu.style.top = '0px';
+  const r = menu.getBoundingClientRect();
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  let left = Math.min(x, vw - r.width - 8);
+  let top = Math.min(y, vh - r.height - 8);
+  if (left < 8) left = 8;
+  if (top < 8) top = 8;
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+async function runGroupWorldAction(gid, wid, action, card) {
+  const d = groupsData();
+  const g = d && (d.groups || []).find((a) => a.id === gid);
+  const w = g && (g.worlds || []).find((a) => a.id === wid);
+  if (!w) return;
+  if (action === 'start' || action === 'start-cheats' || action === 'start-nocheats') {
+    const cb = card && card.querySelector('[data-gw-cheats]');
+    const cheats = action === 'start-cheats' ? true : action === 'start-nocheats' ? false : !!(cb && cb.checked);
+    await groupsStartServer(gid, wid, cheats);
+  } else if (action === 'stop') {
+    try {
+      await api.server.stop();
+      toast('Сервер остановлен', 'info');
+      await refreshInfo().catch(() => {});
+      await loadServer().catch(() => {});
+      await loadGroups(true);
+    } catch (e) {
+      toast('Не удалось остановить сервер: ' + (e.message || e), 'error', 6500);
+    }
+  } else if (action === 'sync') {
+    if (w.isMine) {
+      toast('Это ваш мир — он уже на диске. Запустите сервер, и участники скачают его автоматически.', 'info', 5000);
+      return;
+    }
+    try {
+      const r = await api.groups.syncWorld(gid, wid);
+      if (r && r.ok) toast('Мир и моды скачаны — можно запускать сервер', 'success', 5000);
+      else if (r && r.error) toast('Не удалось скачать мир: ' + r.error, 'error', 7000);
+    } catch (e) {
+      toast('Не удалось скачать мир: ' + (e.message || e), 'error', 7000);
+    }
+    await loadGroups(true);
+  } else if (action === 'mod') {
+    openGroupModModal(gid, wid);
+  } else if (action === 'menu' && card) {
+    const r = card.getBoundingClientRect();
+    openGroupWorldMenu(r.right - 200, r.bottom + 4, gid, wid);
+  }
+}
+
+async function groupsStartServer(gid, wid, cheats) {
+  const key = `${gid}|${wid}`;
+  if (state.groups.busyWorld) return;
+  state.groups.busyWorld = key;
+  state.groups.cheats[key] = !!cheats;
+  renderGroups();
+  toast(cheats ? 'Запускаю сервер с читами…' : 'Запускаю сервер…', 'info', 3000);
+  try {
+    await api.groups.startServer(gid, wid, { cheats: !!cheats });
+    toast('Сервер запущен', 'success', 4500);
+  } catch (e) {
+    toast('Не удалось запустить сервер: ' + (e.message || e), 'error', 8000);
+  }
+  state.groups.busyWorld = '';
+  try { await refreshInfo(); } catch {}
+  try { await loadServer(); } catch {}
+  await loadGroups(true);
+}
+
+async function openGroupInviteModal(gid) {
+  const d = groupsData();
+  const g = d && (d.groups || []).find((x) => x.id === gid);
+  if (!g) return;
+  const titleEl = $('#groupInviteTitle');
+  if (titleEl) titleEl.textContent = g.name;
+  const listEl = $('#groupInviteList');
+  if (listEl) listEl.innerHTML = '<div class="gm-empty"><span class="spinner"></span> Загружаю друзей…</div>';
+  openGroupModal('groupInviteModal');
+  try {
+    const s = await api.social.state();
+    const memberIds = new Set((g.members || []).map((m) => m.id));
+    const friends = (s.friends || []).filter((f) => !memberIds.has(f.id));
+    if (!friends.length) {
+      if (listEl) listEl.innerHTML = '<div class="gm-empty">Все ваши друзья уже в этой группе — или список друзей пуст. Добавьте друзей на вкладке «Друзья».</div>';
+      return;
+    }
+    if (listEl) {
+      listEl.innerHTML = friends.map((f) => `<div class="group-invite-row">
+        <span class="friend-avatar sm">${avatarInner({ head: f.head, nick: f.nick })}</span>
+        <div class="group-invite-row-info">
+          <div class="group-invite-row-nick">${esc(f.nick || 'Друг')}${f.online ? ' · <span style="color:#34d399">в сети</span>' : ''}</div>
+          <div class="group-invite-row-id">${esc(f.id || '')}</div>
+        </div>
+        <button class="btn btn-primary btn-sm" data-invite-friend="${esc(f.id)}" data-friend-nick="${esc(f.nick || '')}">Пригласить</button>
+      </div>`).join('');
+    }
+  } catch (e) {
+    if (listEl) listEl.innerHTML = `<div class="gm-empty">Не удалось загрузить друзей: ${esc(e.message || e)}</div>`;
+  }
+}
+
+function fillGroupShareWorlds() {
+  const list = state.groups.share.builds || [];
+  const bSel = $('#groupShareBuild');
+  const wSel = $('#groupShareWorld');
+  const tInp = $('#groupShareTitle');
+  const b = list.find((x) => x.versionId === (bSel && bSel.value));
+  if (!wSel) return;
+  if (!b || !b.worlds.length) {
+    wSel.innerHTML = '<option value="">В сборке нет миров</option>';
+    if (tInp) tInp.value = '';
+    return;
+  }
+  wSel.innerHTML = b.worlds.map((w) => `<option value="${esc(w.name)}">${esc(w.name)}</option>`).join('');
+  if (tInp) tInp.value = b.worlds[0].name;
+}
+
+async function openGroupShareModal() {
+  const d = groupsData();
+  if (!d || !d.activeId) return;
+  const errEl = $('#groupShareError');
+  if (errEl) { errEl.classList.add('hidden'); errEl.textContent = ''; }
+  const bSel = $('#groupShareBuild');
+  const wSel = $('#groupShareWorld');
+  if (bSel) bSel.innerHTML = '<option value="">Загрузка…</option>';
+  if (wSel) wSel.innerHTML = '';
+  openGroupModal('groupShareModal');
+  try {
+    const list = await api.groups.localWorlds();
+    state.groups.share.builds = list || [];
+    if (!list || !list.length) {
+      if (bSel) bSel.innerHTML = '<option value="">Нет сборок с мирами</option>';
+      if (errEl) {
+        errEl.textContent = 'Не нашлось ни одной сборки с мирами в папке versions. Создайте мир в игре — и им можно будет поделиться.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    if (bSel) {
+      bSel.innerHTML = list.map((b) => `<option value="${esc(b.versionId)}">${esc(b.mc || '?')}${b.loader && b.loader !== 'vanilla' ? ' · ' + esc(loaderName(b.loader) || b.loader) : ''} · ${esc(b.buildName)} (${b.worlds.length} мир.)</option>`).join('');
+      const cur = (state.info && state.info.info && state.info.info.versionId) || '';
+      const idx = list.findIndex((b) => b.versionId === cur);
+      if (idx >= 0) bSel.selectedIndex = idx;
+    }
+    fillGroupShareWorlds();
+  } catch (e) {
+    if (errEl) { errEl.textContent = 'Не удалось получить список миров: ' + (e.message || e); errEl.classList.remove('hidden'); }
+  }
+}
+
+function openGroupModModal(gid, wid) {
+  const d = groupsData();
+  const g = d && (d.groups || []).find((x) => x.id === gid);
+  const w = g && (g.worlds || []).find((x) => x.id === wid);
+  if (!g || !w) return;
+  if (!w.isMine) {
+    toast(`Добавлять моды в мир может только его владелец${w.ownerNick ? ' — ' + w.ownerNick : ''}.`, 'info', 5500);
+    return;
+  }
+  const b = w.build || {};
+  state.groups.mod = {
+    gid, wid, title: w.title, mc: b.mc || '', loader: b.loader && b.loader !== 'vanilla' ? b.loader : '',
+    results: [], searched: false, seq: 0, installing: '', loading: false,
+  };
+  const titleEl = $('#groupModTitle');
+  if (titleEl) titleEl.textContent = `Добавить мод в «${w.title}»`;
+  const hintEl = $('#groupModHint');
+  if (hintEl) {
+    const ctx = [b.mc ? 'Minecraft ' + b.mc : '', b.loader && b.loader !== 'vanilla' ? (loaderName(b.loader) || b.loader) : ''].filter(Boolean).join(' · ');
+    hintEl.textContent = `Мод установится в сборку «${b.buildName || '—'}»${ctx ? ' (' + ctx + ')' : ''}, а остальные участники автоматически докачают его вместе с миром. Источник — Modrinth и CurseForge.`;
+  }
+  const q = $('#groupModQuery');
+  if (q) q.value = '';
+  const src = $('#groupModSource');
+  if (src) src.value = 'all';
+  const box = $('#groupModResults');
+  if (box) box.innerHTML = '<div class="gm-empty">Введите название мода и нажмите «Найти» — или посмотрите популярные моды для этой сборки.</div>';
+  openGroupModal('groupModModal');
+  setTimeout(() => { try { if (q) q.focus(); } catch {} }, 60);
+  searchGroupMods();
+}
+
+async function searchGroupMods() {
+  const m = state.groups.mod;
+  if (!m) return;
+  const qEl = $('#groupModQuery');
+  const sEl = $('#groupModSource');
+  const query = (qEl && qEl.value ? qEl.value : '').trim();
+  const source = (sEl && sEl.value) || 'all';
+  const seq = ++m.seq;
+  m.loading = true;
+  const box = $('#groupModResults');
+  if (box) box.innerHTML = '<div class="gm-empty"><span class="spinner"></span> Ищу моды…</div>';
+  try {
+    const res = await api.catalog.search({
+      kind: 'mod', query, source, limit: 12, sort: query ? 'relevance' : 'downloads',
+      mc: m.mc || '', loader: m.loader || '',
+    });
+    if (seq !== m.seq) return;
+    m.results = res.hits || [];
+    m.searched = true;
+    m.loading = false;
+    renderGroupModResults();
+  } catch (e) {
+    if (seq !== m.seq) return;
+    m.loading = false;
+    if (box) box.innerHTML = `<div class="gm-empty">Не удалось загрузить каталог: ${esc(e.message || e)}</div>`;
+  }
+}
+
+function renderGroupModResults() {
+  const m = state.groups.mod;
+  const box = $('#groupModResults');
+  if (!m || !box) return;
+  if (!m.results.length) {
+    box.innerHTML = '<div class="gm-empty">Ничего не нашлось. Попробуйте другой запрос или другой источник (ALL / Modrinth / CurseForge).</div>';
+    return;
+  }
+  box.innerHTML = m.results.map((h, idx) => {
+    const ic = h.iconUrl
+      ? `<img src="${esc(h.iconUrl)}" alt="" loading="lazy" onerror="this.style.display='none'">`
+      : esc((h.title || '?').trim().slice(0, 1).toUpperCase());
+    const srcLabel = h.source === 'curseforge' ? 'CurseForge' : 'Modrinth';
+    const sub = [h.author, h.downloads ? fmtNum(h.downloads) + ' загр.' : '', srcLabel].filter(Boolean).join(' · ');
+    const busy = m.installing === String(idx);
+    return `<div class="gm-row">
+      <div class="gm-icon">${ic}</div>
+      <div class="gm-info"><div class="gm-title" title="${esc(h.title)}">${esc(h.title)}</div><div class="gm-sub" title="${esc(h.description || '')}">${esc(sub)}</div></div>
+      <button class="btn btn-primary btn-sm" data-gm-install="${idx}" ${m.installing ? 'disabled' : ''}>${busy ? '<span class="spinner"></span>Ставлю…' : 'Добавить'}</button>
+    </div>`;
+  }).join('');
+}
+
+async function installGroupMod(idx) {
+  const m = state.groups.mod;
+  if (!m || m.installing) return;
+  const h = m.results[idx];
+  if (!h) return;
+  m.installing = String(idx);
+  renderGroupModResults();
+  try {
+    const res = await api.groups.installMod(m.gid, m.wid, {
+      projectId: h.projectId, slug: h.slug || '', title: h.title || '',
+      source: h.source === 'curseforge' ? 'curseforge' : '', mc: m.mc || '', loader: m.loader || '',
+    });
+    const nm = res && res.fileName ? res.fileName : '';
+    toast(`Мод «${h.title}» добавлен в мир${nm ? ' (' + nm + ')' : ''} — у остальных участников он докачается автоматически`, 'success', 6500);
+    m.installing = '';
+    renderGroupModResults();
+    await loadGroups(true);
+  } catch (e) {
+    m.installing = '';
+    renderGroupModResults();
+    toast('Не удалось добавить мод: ' + (e.message || e), 'error', 8000);
+  }
+}
+
+async function sendGroupChat() {
+  const d = groupsData();
+  if (!d || !d.activeId) return;
+  const ta = $('#groupChatInput');
+  if (!ta) return;
+  const text = ta.value.trim();
+  if (!text) return;
+  ta.value = '';
+  try {
+    await api.groups.send(d.activeId, text);
+  } catch (e) {
+    toast('Сообщение не отправлено: ' + (e.message || e), 'warn', 7000);
+  }
+  await loadGroups(true);
+}
+
+function bindGroups() {
+  on('#btnGroupCreate', 'click', () => {
+    const inp = $('#groupNameInput');
+    if (inp) inp.value = '';
+    openGroupModal('groupCreateModal');
+    setTimeout(() => { try { if (inp) inp.focus(); } catch {} }, 50);
+  });
+  on('#btnGroupCreateSave', 'click', async () => {
+    const inp = $('#groupNameInput');
+    const name = (inp && inp.value ? inp.value : '').replace(/\s+/g, ' ').trim();
+    if (name.length < 2) { toast('Название группы должно быть не короче 2 символов', 'warning'); try { if (inp) inp.focus(); } catch {} return; }
+    const btn = $('#btnGroupCreateSave');
+    if (btn) btn.disabled = true;
+    try {
+      await api.groups.create(name);
+      closeGroupModal('groupCreateModal');
+      toast(`Группа «${name}» создана — пригласите друзей кнопкой «Пригласить друга»`, 'success', 5500);
+      await loadGroups(true);
+    } catch (e) {
+      toast('Не удалось создать группу: ' + (e.message || e), 'error', 6500);
+    } finally { if (btn) btn.disabled = false; }
+  });
+  on('#groupNameInput', 'keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); const b = $('#btnGroupCreateSave'); if (b) b.click(); }
+  });
+  document.querySelectorAll('[data-close-group-modal]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      const modal = e.target.closest('.details-backdrop');
+      if (modal) modal.classList.add('hidden');
+    });
+  });
+  ['groupCreateModal', 'groupInviteModal', 'groupShareModal', 'groupModModal'].forEach((id) => {
+    const el = $('#' + id);
+    if (el) el.addEventListener('mousedown', (e) => { if (e.target === el) el.classList.add('hidden'); });
+  });
+
+  on('#groupList', 'click', (e) => {
+    const b = e.target.closest('[data-group-open]');
+    if (!b) return;
+    api.groups.setActive(b.dataset.groupOpen).then(() => loadGroups(true)).catch(() => {});
+  });
+
+  on('#groupInvites', 'click', async (e) => {
+    const btn = e.target.closest('[data-invite-respond]');
+    if (!btn) return;
+    const gid = btn.dataset.gid;
+    const accept = btn.dataset.inviteRespond === 'accept';
+    try {
+      await api.groups.respondInvite(gid, accept);
+      toast(accept ? 'Вы вступили в группу' : 'Приглашение отклонено', accept ? 'success' : 'info');
+    } catch (err) {
+      toast('Не удалось обработать приглашение: ' + (err.message || err), 'error', 6000);
+    }
+    await loadGroups(true);
+  });
+
+  on('#btnGroupInvite', 'click', () => {
+    const d = groupsData();
+    if (d && d.activeId) openGroupInviteModal(d.activeId);
+  });
+  on('#groupInviteList', 'click', async (e) => {
+    const btn = e.target.closest('[data-invite-friend]');
+    if (!btn || btn.disabled) return;
+    const d = groupsData();
+    if (!d || !d.activeId) return;
+    btn.disabled = true;
+    const old = btn.textContent;
+    btn.innerHTML = '<span class="spinner"></span>';
+    try {
+      await api.groups.invite(d.activeId, btn.dataset.inviteFriend);
+      btn.textContent = 'Отправлено';
+      toast(`Приглашение отправлено: ${btn.dataset.friendNick || 'друг'}`, 'success', 4500);
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = old || 'Пригласить';
+      toast('Не удалось отправить приглашение: ' + (err.message || err), 'error', 7000);
+    }
+  });
+
+  on('#btnGroupShare', 'click', () => openGroupShareModal());
+  on('#groupShareBuild', 'change', () => fillGroupShareWorlds());
+  on('#groupShareWorld', 'change', () => {
+    const wSel = $('#groupShareWorld');
+    const tInp = $('#groupShareTitle');
+    if (wSel && tInp && wSel.value) tInp.value = wSel.value;
+  });
+  on('#btnGroupShareSave', 'click', async () => {
+    const d = groupsData();
+    if (!d || !d.activeId) return;
+    const versionId = ($('#groupShareBuild') && $('#groupShareBuild').value) || '';
+    const worldName = ($('#groupShareWorld') && $('#groupShareWorld').value) || '';
+    const title = (($('#groupShareTitle') && $('#groupShareTitle').value) || '').trim() || worldName;
+    const errEl = $('#groupShareError');
+    if (!versionId || !worldName) {
+      if (errEl) { errEl.textContent = 'Выберите сборку и мир'; errEl.classList.remove('hidden'); }
+      return;
+    }
+    const btn = $('#btnGroupShareSave');
+    if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>Публикую…'; }
+    try {
+      await api.groups.shareWorld(d.activeId, { versionId, worldName, title });
+      closeGroupModal('groupShareModal');
+      toast('Мир опубликован в группе — участники увидят его и смогут скачать', 'success', 5500);
+      await loadGroups(true);
+    } catch (e) {
+      if (errEl) { errEl.textContent = (e.message || String(e)); errEl.classList.remove('hidden'); }
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = `${icon('upload')}Поделиться`; }
+    }
+  });
+
+  on('#btnGroupLeave', 'click', async () => {
+    const d = groupsData();
+    const g = d && (d.groups || []).find((x) => x.id === d.activeId);
+    if (!g) return;
+    const ok = await uiConfirm({
+      title: g.isOwner ? 'Удалить группу?' : 'Покинуть группу?',
+      text: g.isOwner
+        ? `Группа «${g.name}» исчезнет с этого компьютера. Участники останутся в группе, но без владельца.`
+        : `Вы выйдете из группы «${g.name}». Чат и миры останутся у других участников.`,
+      confirmText: g.isOwner ? 'Удалить' : 'Покинуть',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.groups.remove(g.id);
+      toast(g.isOwner ? 'Группа удалена' : 'Вы покинули группу', 'info');
+      await loadGroups(true);
+    } catch (e) {
+      toast('Не удалось: ' + (e.message || e), 'error', 6000);
+    }
+  });
+
+  on('#btnGroupSend', 'click', () => sendGroupChat());
+  on('#groupChatInput', 'keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendGroupChat(); }
+  });
+
+  on('#groupWorlds', 'click', (e) => {
+    const btn = e.target.closest('[data-gw-action]');
+    if (!btn || btn.disabled) return;
+    const card = btn.closest('[data-wid]');
+    if (!card) return;
+    runGroupWorldAction(card.dataset.gid, card.dataset.wid, btn.dataset.gwAction, card);
+  });
+  on('#groupWorlds', 'change', (e) => {
+    const cb = e.target.closest('[data-gw-cheats]');
+    if (!cb) return;
+    const card = cb.closest('[data-wid]');
+    if (!card) return;
+    const key = `${card.dataset.gid}|${card.dataset.wid}`;
+    state.groups.cheats[key] = !!cb.checked;
+    api.settings.update({ serverCheats: !!cb.checked }).then(() => {
+      if (state.info && state.info.settings) state.info.settings.serverCheats = !!cb.checked;
+    }).catch(() => {});
+  });
+  on('#groupWorlds', 'contextmenu', (e) => {
+    const card = e.target.closest('[data-wid]');
+    if (!card) return;
+    e.preventDefault();
+    openGroupWorldMenu(e.clientX, e.clientY, card.dataset.gid, card.dataset.wid);
+  });
+  on('#groupWorldMenu', 'click', (e) => {
+    const btn = e.target.closest('[data-wm-action]');
+    if (!btn || btn.disabled) return;
+    const mw = state.groups.menuWorld;
+    if (!mw) return;
+    const action = btn.dataset.wmAction;
+    closeGroupWorldMenu();
+    const card = document.querySelector(`#groupWorlds .gw-card[data-gid="${mw.gid}"][data-wid="${mw.wid}"]`);
+    runGroupWorldAction(mw.gid, mw.wid, action, card);
+  });
+  document.addEventListener('mousedown', (e) => {
+    const menu = $('#groupWorldMenu');
+    if (menu && !menu.classList.contains('hidden') && !e.target.closest('#groupWorldMenu')) closeGroupWorldMenu();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const open = ['groupCreateModal', 'groupInviteModal', 'groupShareModal', 'groupModModal'].find((id) => {
+      const el = $('#' + id);
+      return el && !el.classList.contains('hidden');
+    });
+    if (open) { closeGroupModal(open); e.stopPropagation(); return; }
+    closeGroupWorldMenu();
+  }, true);
+
+  on('#btnGroupModSearch', 'click', () => searchGroupMods());
+  on('#groupModQuery', 'keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); searchGroupMods(); }
+  });
+  on('#groupModSource', 'change', () => searchGroupMods());
+  on('#groupModResults', 'click', (e) => {
+    const btn = e.target.closest('[data-gm-install]');
+    if (!btn || btn.disabled) return;
+    installGroupMod(Number(btn.dataset.gmInstall));
+  });
+}
+
+async function handleGroupsChanged() {
+  await loadGroups(true);
+}
+
 /* ---------- Старт ---------- */
 
 /* ---------- Старт ---------- */
@@ -9266,6 +10067,7 @@ async function init() {
   bindBoost();
   bindSkins();
   bindSocial();
+  bindGroups();
   bindServer();
   bindDetails();
   bindProfile();

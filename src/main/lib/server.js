@@ -58,6 +58,7 @@ const state = {
   pollTimer: null,
   world: '',
   port: DEFAULT_PORT,
+  cheats: false, // разрешены ли читы (команды/оператор) всем игрокам сервера
   players: [],
   maxPlayers: MAX_PLAYERS,
   startedAt: 0,
@@ -160,9 +161,10 @@ function writeProperties(file, map) {
   fs.writeFileSync(file, lines.join('\n') + '\n', 'utf8');
 }
 
-function writeServerProperties(srvDir, { port, world, motd }) {
+function writeServerProperties(srvDir, { port, world, motd, cheats }) {
   const file = path.join(srvDir, 'server.properties');
   const cur = readProperties(file);
+  const cheatOn = cheats === undefined ? (cur['enable-command-block'] === 'true') : !!cheats;
   const next = {
     ...cur,
     'server-port': String(port),
@@ -182,10 +184,22 @@ function writeServerProperties(srvDir, { port, world, motd }) {
     'difficulty': cur['difficulty'] || 'normal',
     'gamemode': cur['gamemode'] || 'survival',
     'allow-nether': cur['allow-nether'] !== undefined ? cur['allow-nether'] : 'true',
-    'enable-command-block': cur['enable-command-block'] !== undefined ? cur['enable-command-block'] : 'false',
+    'enable-command-block': cheatOn ? 'true' : 'false',
     'require-resource-pack': 'false',
   };
   writeProperties(file, next);
+}
+
+/**
+ * Читы на сервере: в ванильном выделенном сервере «читы» — это права оператора
+ * (команды /gamemode, /give, /tp и т.п.) и командные блоки. При включённых читах
+ * демон выдаёт op каждому зашедшему игроку; при выключенных — список операторов
+ * очищается, а командные блоки отключаются.
+ */
+function writeOps(srvDir, cheats) {
+  if (cheats) return;
+  const file = path.join(srvDir, 'ops.json');
+  try { fs.writeFileSync(file, '[]\n', 'utf8'); } catch {}
 }
 
 function writeEula(srvDir) {
@@ -480,7 +494,7 @@ async function installServer(info, srvDir, log) {
   await downloadVanillaServer(mc, path.join(srvDir, 'server.jar'), log);
 }
 
-async function prepareServer(info, { world, port, log }) {
+async function prepareServer(info, { world, port, log, cheats }) {
   const srvDir = ensureDir(srvDirFor(info));
   const markerFile = path.join(srvDir, MARKER_NAME);
   const marker = readJson(markerFile, null);
@@ -495,7 +509,8 @@ async function prepareServer(info, { world, port, log }) {
   linkInstanceDirs(info, srvDir, world);
   writeEula(srvDir);
   const motd = `Kotomarh · ${String(world).replace(/[\r\n]/g, ' ').slice(0, 50)}`;
-  writeServerProperties(srvDir, { port, world, motd });
+  writeServerProperties(srvDir, { port, world, motd, cheats });
+  writeOps(srvDir, !!cheats);
   return srvDir;
 }
 
@@ -660,7 +675,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function statusSig() {
   return [
-    state.phase, state.world, state.port, state.error, state.progress, state.lastLine,
+    state.phase, state.world, state.port, state.cheats ? 1 : 0, state.error, state.progress, state.lastLine,
     state.running, state.players.join(','), state.startedAt, state.pid, state.logFile,
     state.upnp && state.upnp.ok ? 1 : 0, state.upnp && state.upnp.mapped ? 1 : 0,
     state.upnp && state.upnp.pending ? 1 : 0, state.upnp && state.upnp.error || '',
@@ -674,6 +689,7 @@ function applyDaemonStatus(p) {
   state.phase = p.phase || state.phase;
   state.world = p.world || state.world;
   state.port = Number(p.port) || state.port;
+  if (p.cheats !== undefined) state.cheats = !!p.cheats;
   state.players = Array.isArray(p.players) ? p.players.slice() : [];
   state.maxPlayers = Number(p.maxPlayers) || MAX_PLAYERS;
   state.startedAt = Number(p.startedAt) || 0;
@@ -806,6 +822,7 @@ async function start(opts) {
   if (!Number.isInteger(portRaw) || portRaw < 1024 || portRaw > 65535) throw new Error('Порт должен быть целым числом от 1024 до 65535 (например, 25565).');
   const port = portRaw;
   const memMb = resolveMemMb(o.memMb !== undefined ? o.memMb : s.serverMemMb);
+  const cheats = o.cheats !== undefined ? !!o.cheats : s.serverCheats === true;
 
   if (!info.java || !info.java.ok || !javaForServer(info)) {
     throw new Error(`Не найдена подходящая Java для Minecraft ${info.mcVersion}. Укажите java.exe в настройках или установите Java ${info.java && info.java.required ? (info.java.required.major || '') : ''}.`.replace(/\s+/g, ' '));
@@ -815,6 +832,7 @@ async function start(opts) {
   state.error = '';
   state.world = world;
   state.port = port;
+  state.cheats = cheats;
   state.players = [];
   state.maxPlayers = MAX_PLAYERS;
   state.startedAt = 0;
@@ -851,7 +869,7 @@ async function start(opts) {
   } catch { state.logFile = ''; state.logFd = null; }
 
   try {
-    settings.updateSettings({ serverWorld: world, serverPort: port, serverMemMb: o.memMb !== undefined ? (Number(o.memMb) || 0) : (Number(s.serverMemMb) || 0) });
+    settings.updateSettings({ serverWorld: world, serverPort: port, serverMemMb: o.memMb !== undefined ? (Number(o.memMb) || 0) : (Number(s.serverMemMb) || 0), serverCheats: cheats });
   } catch {}
 
   state.phase = 'installing';
@@ -859,8 +877,8 @@ async function start(opts) {
   const log = (text) => logLine(String(text));
 
   try {
-    log(`${info.loader} ${info.loaderVersion || ''} · Minecraft ${info.mcVersion} · мир «${world}» · порт ${port} · память ${memMb} МБ`);
-    const srvDir = await prepareServer(info, { world, port, log });
+    log(`${info.loader} ${info.loaderVersion || ''} · Minecraft ${info.mcVersion} · мир «${world}» · порт ${port} · память ${memMb} МБ · читы ${cheats ? 'включены' : 'выключены'}`);
+    const srvDir = await prepareServer(info, { world, port, log, cheats });
     if (!isActivePhase(state.phase)) return getStatus();
     log('Запускаю автономный процесс сервера…');
     closeLogFd();
@@ -874,7 +892,7 @@ async function start(opts) {
     const daemonScript = copyDaemonFiles();
     const cfg = {
       srvDir, javaExe, args, logFile: state.logFile, stateFile, pipeName, token,
-      world, port, build: state.build,
+      world, port, cheats, build: state.build,
       java: info.java ? { ok: !!info.java.ok, version: info.java.version || '' } : null,
       upnpWanted: o.upnp !== false, startTimeoutMs: START_TIMEOUT_MS,
     };
@@ -896,7 +914,7 @@ async function start(opts) {
     state.phase = 'starting';
     state.progress = 'Запускаю сервер…';
     writePointer({
-      v: 1, pipeName, token, stateFile, configFile, logFile: state.logFile, srvDir, world, port,
+      v: 1, pipeName, token, stateFile, configFile, logFile: state.logFile, srvDir, world, port, cheats,
       build: state.build, activeInfo: state.activeInfo, daemonPid: state.daemonPid, at: Date.now(),
     });
     emitChanged(true);
@@ -999,6 +1017,7 @@ function getStatus() {
     running,
     world: state.world,
     port: state.port,
+    cheats: !!state.cheats,
     players: state.players.slice(),
     maxPlayers: state.maxPlayers,
     startedAt: state.startedAt,
@@ -1065,6 +1084,7 @@ function init() {
   state.logFile = ptr.logFile || sp.logFile || '';
   state.world = ptr.world || sp.world || '';
   state.port = Number(ptr.port || sp.port) || DEFAULT_PORT;
+  state.cheats = ptr.cheats !== undefined ? !!ptr.cheats : !!sp.cheats;
   state.build = ptr.build || sp.build || null;
   state.daemonPid = Number(ptr.daemonPid) || Number(sp.daemonPid) || 0;
   state.restored = true;
@@ -1090,5 +1110,5 @@ function readLog(maxBytes = 12000) {
 module.exports = {
   init, start, stop, shutdown, isActive, getStatus, listWorlds, readLog,
   // для тестов
-  _test: { CLIENT_ONLY_RE, propEscape, readProperties, writeProperties, detectLaunch, resolveMemMb, srvDirFor, SERVER_ONLY_URLS, forgeCoord, serverLaunch },
+  _test: { CLIENT_ONLY_RE, propEscape, readProperties, writeProperties, writeServerProperties, writeOps, detectLaunch, resolveMemMb, srvDirFor, SERVER_ONLY_URLS, forgeCoord, serverLaunch },
 };

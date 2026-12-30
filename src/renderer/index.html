@@ -79,6 +79,7 @@
       <button class="nav-item" data-page="packs" title="Ресурс-паки"><svg class="ic"><use href="#i-image"/></svg><span>Ресурс-паки</span><span class="nav-badge" id="navPacksCount"></span></button>
       <button class="nav-item" data-page="skins" title="Скины и плащи"><svg class="ic"><use href="#i-shirt"/></svg><span>Скины</span></button>
       <button class="nav-item" data-page="friends" title="Друзья"><svg class="ic"><use href="#i-users"/></svg><span>Друзья</span></button>
+      <button class="nav-item" data-page="groups" title="Группы"><svg class="ic"><use href="#i-layers"/></svg><span>Группы</span><span class="nav-badge" id="navGroupsCount"></span></button>
       <button class="nav-item" data-page="boost" title="Многопоток"><svg class="ic"><use href="#i-zap"/></svg><span>Многопоток</span><span class="nav-dot hidden" id="navBoostDot"></span></button>
       <button class="nav-item" data-page="analytics" title="Аналитика нагрузки"><svg class="ic"><use href="#i-activity"/></svg><span>Аналитика</span><span class="nav-dot perf hidden" id="navPerfDot"></span></button>
       <button class="nav-item" data-page="ai" title="ИИ-помощник"><svg class="ic"><use href="#i-sparkles"/></svg><span>ИИ-помощник</span></button>
@@ -270,6 +271,13 @@
                 <option value="0">Авто</option>
               </select>
             </div>
+            <div class="srv-field srv-field-cheats">
+              <span class="srv-label">Читы</span>
+              <label class="srv-cheats-toggle" title="Если включено, все зашедшие на сервер игроки получают права оператора (команды /gamemode, /give, /tp и т.п.), а командные блоки разрешены. Если выключено, операторов нет и командные блоки отключены.">
+                <span class="switch"><input type="checkbox" id="srvCheats"><span></span></span>
+                <span class="srv-cheats-text" id="srvCheatsText">Выкл.</span>
+              </label>
+            </div>
             <div class="srv-field srv-field-btn">
               <button class="btn btn-primary" id="btnServerStart" type="button"><svg class="ic"><use href="#i-server"/></svg><span id="btnServerStartText">Запустить сервер</span></button>
             </div>
@@ -283,6 +291,7 @@
             <div class="srv-status-grid">
               <div class="srv-status"><span class="srv-k">Мир</span><b id="srvRunWorld">—</b></div>
               <div class="srv-status"><span class="srv-k">Игроки</span><b id="srvRunPlayers">0 / 20</b></div>
+              <div class="srv-status"><span class="srv-k">Читы</span><b id="srvRunCheats">—</b></div>
               <div class="srv-status srv-status-wide"><span class="srv-k" id="srvRunAddrLabel">Адрес для друзей</span><b class="srv-addr" id="srvRunAddr">—</b></div>
               <div class="srv-status srv-status-wide"><span class="srv-k">В вашей сети (LAN)</span><b class="srv-addr" id="srvRunLan">—</b></div>
               <div class="srv-status srv-status-wide hidden" id="srvRunVpnWrap"><span class="srv-k" id="srvRunVpnLabel">Виртуальная сеть (Radmin VPN / ZeroTier)</span><b class="srv-addr" id="srvRunVpn">—</b></div>
@@ -404,6 +413,11 @@
             <option value="newest">Новые</option>
             <option value="updated">Недавно обновлённые</option>
           </select>
+          <div class="catalog-source" id="catalogSource" role="group" aria-label="Источник модов" title="Откуда искать и скачивать моды">
+            <button type="button" data-source="all" class="active">ALL</button>
+            <button type="button" data-source="modrinth">Modrinth</button>
+            <button type="button" data-source="curseforge">CurseForge</button>
+          </div>
           <button class="btn btn-primary" id="btnCatalogSearch">Найти</button>
         </div>
         <div class="catalog-meta">
@@ -1035,8 +1049,145 @@
           </div>
         </div>
       </section>
+
+      <!-- ГРУППЫ -->
+      <section class="page" id="page-groups">
+        <div class="groups-layout">
+          <aside class="card pad groups-side">
+            <div class="card-head">
+              <h3>Группы</h3>
+              <button class="btn btn-primary btn-sm" id="btnGroupCreate"><svg class="ic"><use href="#i-plus"/></svg>Создать</button>
+            </div>
+            <div id="groupInvites" class="group-invites"></div>
+            <div id="groupList" class="group-list"></div>
+            <div class="empty hidden" id="groupsEmpty">
+              <b>Групп пока нет</b><br>
+              <span>Создайте группу и пригласите друзей: вместе можно болтать в чате, делиться мирами и сборками, запускать сервер с любого участника и добавлять моды в мир — они докачаются у всех.</span>
+            </div>
+          </aside>
+          <div class="groups-main">
+            <div class="card pad groups-noactive" id="groupsNoActive">
+              <b>Выберите группу слева</b>
+              <span>или создайте новую кнопкой «Создать». В группе есть чат, общие миры с запуском сервера и добавлением модов, а также приглашение друзей.</span>
+            </div>
+            <div id="groupsActive" class="hidden">
+              <div class="card pad group-head">
+                <div class="group-head-info">
+                  <div class="eyebrow" id="groupRole">Группа</div>
+                  <h2 id="groupTitle">…</h2>
+                  <div class="group-members" id="groupMembers"></div>
+                </div>
+                <div class="group-head-actions">
+                  <button class="btn btn-ghost btn-sm" id="btnGroupInvite"><svg class="ic"><use href="#i-plus"/></svg>Пригласить друга</button>
+                  <button class="btn btn-ghost btn-sm" id="btnGroupShare"><svg class="ic"><use href="#i-upload"/></svg>Поделиться миром</button>
+                  <button class="btn btn-ghost btn-sm" id="btnGroupLeave"><svg class="ic"><use href="#i-x"/></svg>Покинуть</button>
+                </div>
+              </div>
+              <div class="group-columns">
+                <div class="card pad group-col group-worlds-col">
+                  <div class="card-head">
+                    <h3>Миры и сборки</h3>
+                    <span class="muted" id="groupWorldsCount"></span>
+                  </div>
+                  <p class="field-hint group-worlds-hint">ПКМ по миру — запуск сервера (с читами или без), докачка и «Добавить мод». Любой участник может скачать мир и запустить сервер.</p>
+                  <div id="groupWorlds" class="group-worlds"></div>
+                  <div class="empty hidden" id="groupWorldsEmpty">
+                    <b>Общих миров пока нет</b><br>
+                    <span>Нажмите «Поделиться миром», выберите установленную сборку и мир — остальные увидят его здесь и смогут скачать.</span>
+                  </div>
+                </div>
+                <div class="card pad group-col group-chat-col">
+                  <div class="card-head">
+                    <h3>Чат группы</h3>
+                    <span class="muted" id="groupChatHint"></span>
+                  </div>
+                  <div class="gc-messages" id="groupMessages"></div>
+                  <div class="gc-input-row">
+                    <textarea id="groupChatInput" class="input sc-input" rows="1" maxlength="1500" placeholder="Написать группе…"></textarea>
+                    <button class="btn btn-primary" id="btnGroupSend"><svg class="ic"><use href="#i-send"/></svg>Отправить</button>
+                  </div>
+                  <div class="sc-hint">Enter — отправить, Shift+Enter — перенос строки. Сообщения идут через релей ntfy.sh; история хранится у каждого участника.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </main>
+</div>
+
+<!-- Контекстное меню мира в группе (ПКМ) -->
+<div id="groupWorldMenu" class="ctx-menu hidden" role="menu" aria-label="Действия с миром"></div>
+
+<!-- Создание группы -->
+<div id="groupCreateModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Создать группу">
+  <div class="details-card group-modal-card">
+    <button class="icon-btn details-close" data-close-group-modal title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="eyebrow">Новая группа</div>
+    <h2 class="skin-gen-title">Создать группу</h2>
+    <p class="field-hint">Название увидят приглашённые друзья. В группе будут чат, общие миры и сборки.</p>
+    <input class="input" id="groupNameInput" maxlength="50" placeholder="Например: Наша компания" autocomplete="off">
+    <div class="confirm-actions">
+      <button class="btn btn-ghost" data-close-group-modal type="button">Отмена</button>
+      <button class="btn btn-primary" id="btnGroupCreateSave" type="button"><svg class="ic"><use href="#i-check"/></svg>Создать</button>
+    </div>
+  </div>
+</div>
+
+<!-- Приглашение друга в группу -->
+<div id="groupInviteModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Пригласить друга">
+  <div class="details-card group-modal-card">
+    <button class="icon-btn details-close" data-close-group-modal title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="eyebrow">Приглашение</div>
+    <h2 class="skin-gen-title">Пригласить друга</h2>
+    <p class="field-hint">Друг получит приглашение в группу «<span id="groupInviteTitle"></span>». Принять или отклонить его он сможет на вкладке «Группы».</p>
+    <div id="groupInviteList" class="group-invite-list"></div>
+  </div>
+</div>
+
+<!-- Поделиться миром -->
+<div id="groupShareModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Поделиться миром">
+  <div class="details-card group-modal-card">
+    <button class="icon-btn details-close" data-close-group-modal title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="eyebrow">Общий мир</div>
+    <h2 class="skin-gen-title">Поделиться миром и сборкой</h2>
+    <p class="field-hint">Участники группы увидят мир, смогут скачать его вместе со сборкой и модами, а затем запустить сервер у себя.</p>
+    <label class="rename-label" for="groupShareBuild">Сборка</label>
+    <select class="select group-field" id="groupShareBuild"></select>
+    <label class="rename-label" for="groupShareWorld">Мир</label>
+    <select class="select group-field" id="groupShareWorld"></select>
+    <label class="rename-label" for="groupShareTitle">Название в группе</label>
+    <input class="input" id="groupShareTitle" maxlength="80" placeholder="Например: Выживание с друзьями" autocomplete="off">
+    <div class="rename-error hidden" id="groupShareError"></div>
+    <div class="confirm-actions">
+      <button class="btn btn-ghost" data-close-group-modal type="button">Отмена</button>
+      <button class="btn btn-primary" id="btnGroupShareSave" type="button"><svg class="ic"><use href="#i-upload"/></svg>Поделиться</button>
+    </div>
+  </div>
+</div>
+
+<!-- Добавить мод в мир (из группы) -->
+<div id="groupModModal" class="details-backdrop hidden" role="dialog" aria-modal="true" aria-label="Добавить мод в мир">
+  <div class="details-card group-mod-card">
+    <button class="icon-btn details-close" data-close-group-modal title="Закрыть (Esc)"><svg class="ic"><use href="#i-x"/></svg></button>
+    <div class="eyebrow">Мод для мира</div>
+    <h2 class="skin-gen-title" id="groupModTitle">Добавить мод</h2>
+    <p class="field-hint" id="groupModHint">Мод установится в сборку мира, а остальные участники автоматически докачают его при синхронизации.</p>
+    <div class="catalog-head group-mod-search">
+      <div class="catalog-search">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input id="groupModQuery" maxlength="80" placeholder="Название мода, например: JEI, Sodium…" autocomplete="off" spellcheck="false">
+      </div>
+      <select class="select" id="groupModSource" title="Источник модов">
+        <option value="all">ALL</option>
+        <option value="modrinth">Modrinth</option>
+        <option value="curseforge">CurseForge</option>
+      </select>
+      <button class="btn btn-primary" id="btnGroupModSearch">Найти</button>
+    </div>
+    <div class="group-mod-results" id="groupModResults"></div>
+  </div>
 </div>
 
 <div class="details-backdrop hidden" id="detailsModal" role="dialog" aria-modal="true" aria-labelledby="detailsTitle">

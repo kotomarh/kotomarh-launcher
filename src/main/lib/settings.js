@@ -37,6 +37,7 @@ const DEFAULTS = {
   serverWorld: '',
   serverPort: 25565,
   serverMemMb: 0,
+  serverCheats: false,
   // Сеть Radmin VPN, в которой находится хост (для приглашения друзей)
   radminNetwork: '',
   // Автообновления лаунчера

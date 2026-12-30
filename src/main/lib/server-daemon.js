@@ -28,6 +28,7 @@ const state = {
   daemonPid: process.pid,
   world: cfg.world || '',
   port: Number(cfg.port) || 25565,
+  cheats: !!cfg.cheats,
   players: [],
   maxPlayers: MAX_PLAYERS,
   startedAt: 0,
@@ -128,6 +129,7 @@ function onServerLine(line) {
     if (!state.players.includes(jm[1])) state.players.push(jm[1]);
     logLine(`Игрок ${jm[1]} зашёл на сервер.`);
     persist(true);
+    if (cfg.cheats) grantCheats(jm[1]);
     return;
   }
   const lm = line.match(/([A-Za-z0-9_]{1,32}) left the game\s*$/);
@@ -142,6 +144,20 @@ function onServerLine(line) {
     state.progress = 'Останавливаю сервер…';
     persist(true);
   }
+}
+
+/** Читы включены: выдаём зашедшему игроку права оператора (команды, /gamemode, /give и т.д.). */
+function grantCheats(name) {
+  if (!/^[A-Za-z0-9_]{1,32}$/.test(String(name || ''))) return;
+  // Небольшая задержка: игрок уже в игре, но сервер успевает добавить его в список игроков.
+  const t = setTimeout(() => {
+    if (finished || !javaProc || !javaProc.stdin || javaProc.stdin.destroyed) return;
+    try {
+      javaProc.stdin.write(`op ${name}\n`);
+      logLine(`Читы включены: игроку ${name} выданы права оператора.`);
+    } catch {}
+  }, 500);
+  if (t.unref) t.unref();
 }
 
 function onReady() {

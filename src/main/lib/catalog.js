@@ -13,6 +13,12 @@ const { fetchJson, hashFileSync, ensureDir } = require('./util');
 const API = 'https://api.modrinth.com/v2';
 const CACHE_TTL = 10 * 60 * 1000;
 const IRIS_PROJECT_ID = 'YL57xq9U';
+// CurseForge: официальный API требует ключ, поэтому используем публичное зеркало api.curse.tools
+// (облако Cloudflare пропускает только запросы с браузерным User-Agent).
+const CF = 'https://api.curse.tools/v1/cf';
+const CF_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+const CF_CLASS = { mod: 6, resourcepack: 12, shader: 6552 };
+const CF_LOADER = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 
 let state = null;
 let identifyAt = 0;
@@ -56,6 +62,253 @@ function gameContext() {
   const mc = info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : '';
   const loader = info.loader === 'Fabric' ? 'fabric' : info.loader === 'Forge' ? 'forge' : info.loader === 'NeoForge' ? 'neoforge' : '';
   return { mc, loader };
+}
+
+/* ---------------- CurseForge (публичное зеркало api.curse.tools) ---------------- */
+
+function normSource(src) {
+  const s = String(src || '').toLowerCase();
+  if (s === 'curseforge' || s === 'cf') return 'curseforge';
+  if (s === 'modrinth') return 'modrinth';
+  return 'all';
+}
+
+function cfIdOf(idOrSlug) {
+  const raw = String(idOrSlug || '').trim();
+  if (/^cf-\d+$/i.test(raw)) return raw.slice(3);
+  if (/^\d+$/.test(raw)) return raw;
+  return '';
+}
+
+/** Запрос к api.curse.tools: возвращает весь JSON-ответ (обычно { data, pagination }). */
+async function cfFetch(pathAndQuery) {
+  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined;
+  let res;
+  try {
+    res = await fetch(`${CF}${pathAndQuery}`, {
+      headers: { 'User-Agent': CF_UA, Accept: 'application/json' },
+      signal,
+    });
+  } catch (e) {
+    throw new Error(`Не удалось подключиться к CurseForge: ${e.message}`);
+  }
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`CurseForge ответил HTTP ${res.status}${txt ? ' — ' + txt.slice(0, 120) : ''}`);
+  }
+  return res.json();
+}
+
+function cfHtmlToText(html) {
+  return String(html || '')
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/\s*(p|div|li|h[1-6]|tr)\s*>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function cfLoaderNames(m) {
+  const out = new Set();
+  const map = { 1: 'forge', 4: 'fabric', 5: 'quilt', 6: 'neoforge' };
+  for (const idx of Array.isArray(m.latestFilesIndexes) ? m.latestFilesIndexes : []) {
+    if (idx && map[idx.modLoader]) out.add(map[idx.modLoader]);
+  }
+  return Array.from(out);
+}
+
+function cfGameVersions(m) {
+  const out = new Set();
+  for (const idx of Array.isArray(m.latestFilesIndexes) ? m.latestFilesIndexes : []) {
+    if (idx && idx.gameVersion && /^\d/.test(String(idx.gameVersion))) out.add(String(idx.gameVersion));
+  }
+  return Array.from(out).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+}
+
+function cfKindOf(m) {
+  const cls = Number(m && m.classId);
+  if (cls === 12) return 'resourcepack';
+  if (cls === 6552) return 'shader';
+  return 'mod';
+}
+
+function cfModToHit(m, kind, installedMap) {
+  const pid = `cf-${m.id}`;
+  const inst = installedMap[pid] || null;
+  return {
+    projectId: pid,
+    slug: m.slug || '',
+    title: m.name || m.slug || `CurseForge #${m.id}`,
+    description: m.summary || '',
+    iconUrl: (m.logo && (m.logo.thumbnailUrl || m.logo.url)) || null,
+    downloads: Number(m.downloadCount) || 0,
+    follows: Number(m.thumbsUpCount) || 0,
+    author: (Array.isArray(m.authors) && m.authors[0] && m.authors[0].name) || '',
+    categories: (Array.isArray(m.categories) ? m.categories : []).map((c) => c && c.name).filter(Boolean),
+    installed: inst && inst.versionNumber ? inst.versionNumber : null,
+    source: 'curseforge',
+    kind,
+  };
+}
+
+async function cfSearchMod({ kind, query, offset, limit, sort, mc, loader }) {
+  const cls = CF_CLASS[kind] || 6;
+  const q = String(query || '').trim();
+  const sortField = sort === 'downloads' ? 6 : sort === 'newest' ? 11 : sort === 'updated' ? 3 : (q ? 1 : 2);
+  const params = new URLSearchParams({
+    gameId: '432',
+    classId: String(cls),
+    index: String(Math.max(0, Number(offset) || 0)),
+    pageSize: String(Math.min(50, Math.max(1, Number(limit) || 12))),
+    sortField: String(sortField),
+    sortOrder: 'desc',
+  });
+  if (q) params.set('searchFilter', q);
+  if (mc) params.set('gameVersion', mc);
+  if (kind === 'mod' && loader && CF_LOADER[loader]) params.set('modLoaderType', String(CF_LOADER[loader]));
+  const raw = await cfFetch(`/mods/search?${params.toString()}`);
+  const list = Array.isArray(raw && raw.data) ? raw.data : [];
+  const installedMap = kind === 'mod' ? loadState().projects : {};
+  const hits = list.map((m) => cfModToHit(m, kind, installedMap));
+  const total = raw && raw.pagination ? Number(raw.pagination.totalCount) || 0 : hits.length;
+  return { hits, total, source: 'curseforge' };
+}
+
+/** Нормализованные данные проекта CurseForge в форме, похожей на проект Modrinth. */
+async function cfProjectNorm(idOrSlug) {
+  let id = cfIdOf(idOrSlug);
+  if (!id) {
+    const slug = String(idOrSlug || '').trim();
+    if (!slug) throw new Error('Не указан проект');
+    const sr = await cfFetch(`/mods/search?gameId=432&slug=${encodeURIComponent(slug)}&pageSize=10`);
+    const list = Array.isArray(sr && sr.data) ? sr.data : [];
+    const m0 = list.find((x) => [6, 12, 6552].includes(Number(x.classId))) || list[0];
+    if (!m0) throw new Error(`Проект «${slug}» не найден в CurseForge`);
+    id = String(m0.id);
+  }
+  const mr = await cfFetch(`/mods/${id}`);
+  const m = mr && mr.data;
+  if (!m || !m.id) throw new Error('Проект CurseForge не найден');
+  let bodyHtml = '';
+  try {
+    const dr = await cfFetch(`/mods/${m.id}/description`);
+    bodyHtml = String((dr && dr.data) || '');
+  } catch {}
+  const kind = cfKindOf(m);
+  const links = m.links || {};
+  const icon = (m.logo && (m.logo.thumbnailUrl || m.logo.url)) || null;
+  const gallery = (Array.isArray(m.screenshots) ? m.screenshots : [])
+    .filter((x) => x && (x.url || x.thumbnailUrl))
+    .slice(0, 12)
+    .map((x) => ({
+      url: x.url || x.thumbnailUrl,
+      title: String(x.title || '').slice(0, 160),
+      description: String(x.description || '').slice(0, 400),
+      featured: false,
+    }));
+  const cats = (Array.isArray(m.categories) ? m.categories : []).map((c) => c && c.name).filter(Boolean);
+  const authors = (Array.isArray(m.authors) ? m.authors : []).map((a) => a && a.name).filter(Boolean);
+  return {
+    source: 'curseforge',
+    id: `cf-${m.id}`,
+    cfId: Number(m.id),
+    slug: m.slug || String(m.id),
+    title: m.name || m.slug || `CurseForge #${m.id}`,
+    description: m.summary || '',
+    body: cfHtmlToText(bodyHtml),
+    project_type: kind,
+    icon_url: icon,
+    gallery,
+    organization: { name: authors.join(', ') },
+    team: '',
+    downloads: Number(m.downloadCount) || 0,
+    followers: Number(m.thumbsUpCount) || 0,
+    categories: cats,
+    additional_categories: [],
+    license: '',
+    loaders: cfLoaderNames(m),
+    game_versions: cfGameVersions(m),
+    published: m.dateReleased || m.dateCreated || '',
+    updated: m.dateModified || '',
+    source_url: links.sourceUrl || '',
+    issues_url: links.issuesUrl || '',
+    wiki_url: links.wikiUrl || '',
+    discord_url: '',
+    client_side: '',
+    server_side: '',
+  };
+}
+
+async function cfFiles(modId, { gameVersion = '', loader = '' } = {}) {
+  const gv = String(gameVersion || '').trim();
+  const ld = String(loader || '').trim().toLowerCase();
+  const params = new URLSearchParams({ pageSize: '50', index: '0' });
+  if (gv) params.set('gameVersion', gv);
+  const ml = CF_LOADER[ld];
+  if (ml) params.set('modLoaderType', String(ml));
+  let all = [];
+  for (let page = 0; page < 4; page++) {
+    params.set('index', String(page * 50));
+    const r = await cfFetch(`/mods/${modId}/files?${params.toString()}`);
+    const list = Array.isArray(r && r.data) ? r.data : [];
+    all = all.concat(list);
+    if (list.length < 50) break;
+  }
+  return all.filter((f) => {
+    if (!f) return false;
+    const gvs = (f.gameVersions || []).map((x) => String(x));
+    if (gv && !gvs.includes(gv)) return false;
+    if (ld && ml) {
+      const low = gvs.map((x) => x.toLowerCase());
+      if (!low.includes(ld)) return false;
+    }
+    return true;
+  });
+}
+
+function cfFileToVersion(f, kind = 'mod') {
+  const modId = String(f.modId || '');
+  const sha1Entry = (Array.isArray(f.hashes) ? f.hashes : []).find((h) => h && Number(h.algo) === 1);
+  const sha1 = (sha1Entry && sha1Entry.value) || '';
+  let url = f.downloadUrl || '';
+  if (!url && f.id && f.fileName) {
+    const n = Number(f.id);
+    if (Number.isFinite(n) && n > 0) {
+      url = `https://edge.forgecdn.net/files/${Math.floor(n / 1000)}/${n % 1000}/${encodeURIComponent(f.fileName)}`;
+    }
+  }
+  const deps = (Array.isArray(f.dependencies) ? f.dependencies : [])
+    .filter((d) => d && Number(d.relationType) === 3 && d.modId)
+    .map((d) => ({ dependency_type: 'required', project_id: `cf-${d.modId}` }));
+  const releaseType = Number(f.releaseType);
+  const versionType = releaseType === 1 ? 'release' : releaseType === 2 ? 'beta' : 'alpha';
+  const gvs = (Array.isArray(f.gameVersions) ? f.gameVersions : []).map((x) => String(x));
+  const loaders = gvs.map((x) => x.toLowerCase()).filter((x) => ['forge', 'neoforge', 'fabric', 'quilt'].includes(x));
+  return {
+    kind,
+    source: 'curseforge',
+    projectId: modId ? `cf-${modId}` : '',
+    versionId: String(f.id),
+    versionNumber: String(f.displayName || f.fileName || f.id),
+    versionType,
+    loaders,
+    gameVersions: gvs.filter((x) => /^\d/.test(x)),
+    fileName: f.fileName || '',
+    url,
+    sha1,
+    sha512: '',
+    size: Number(f.fileLength) || 0,
+    dependencies: deps,
+    datePublished: f.fileDate || '',
+  };
 }
 
 /** Отмечает установленные моды, сопоставляя SHA-1 файлов с базой Modrinth. */
@@ -160,12 +413,7 @@ async function identifyInstalled(force = false) {
 
 // ---------- Поиск ----------
 
-async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort = 'relevance', categories = [] } = {}) {
-  kind = normKind(kind);
-  const { mc, loader } = gameContext();
-  if (kind === 'mod') await identifyInstalled().catch(() => {});
-  else await packs.identify().catch(() => {});
-
+async function searchModrinth({ kind, query, offset, limit, sort, mc, loader, categories }) {
   const typeFacet = kind === 'shader' ? 'project_type:shader' : kind === 'resourcepack' ? 'project_type:resourcepack' : 'project_type:mod';
   const facetGroups = [[typeFacet]];
   if (mc) facetGroups.push([`versions:${mc}`]);
@@ -177,10 +425,10 @@ async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort =
   if (sort === 'downloads') index = 'downloads';
   else if (sort === 'newest') index = 'newest';
   else if (sort === 'updated') index = 'updated';
-  else index = query.trim() ? 'relevance' : 'downloads';
+  else index = String(query || '').trim() ? 'relevance' : 'downloads';
 
   const params = new URLSearchParams({
-    query: query.trim(),
+    query: String(query || '').trim(),
     facets: JSON.stringify(facetGroups),
     index,
     limit: String(Math.min(30, Math.max(1, limit))),
@@ -201,13 +449,69 @@ async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort =
       author: h.author || '',
       categories: h.categories || [],
       installed: inst ? inst.versionNumber || null : null,
+      source: 'modrinth',
       kind,
     };
   });
-  return { hits, total: data.total_hits || 0, offset: Number(offset), limit: Number(limit), context: { mc, loader, kind } };
+  return { hits, total: data.total_hits || 0, source: 'modrinth' };
 }
 
-async function getProject(idOrSlug) {
+async function search({ kind = 'mod', query = '', offset = 0, limit = 12, sort = 'relevance', categories = [], source = 'all', mc: mcArg = '', loader: loaderArg = '' } = {}) {
+  kind = normKind(kind);
+  const src = normSource(source);
+  const gctx = gameContext();
+  const mc = mcArg ? String(mcArg) : gctx.mc;
+  const loader = loaderArg ? String(loaderArg).toLowerCase() : gctx.loader;
+  if (kind === 'mod') await identifyInstalled().catch(() => {});
+  else await packs.identify().catch(() => {});
+
+  const useMr = src === 'modrinth' || src === 'all';
+  const useCf = kind === 'mod' && (src === 'curseforge' || src === 'all');
+  // В режиме ALL забираем по limit результатов из каждого источника; offset делится пополам,
+  // чтобы «Показать ещё» не перескакивало через элементы.
+  const dual = useMr && useCf;
+  const perOffset = dual ? Math.floor(Math.max(0, Number(offset) || 0) / 2) : Math.max(0, Number(offset) || 0);
+  const perLimit = Math.min(30, Math.max(1, Number(limit) || 12));
+  const tasks = [];
+  if (useMr) tasks.push(searchModrinth({ kind, query, offset: perOffset, limit: perLimit, sort, mc, loader, categories }).then((r) => ({ src: 'modrinth', r })).catch((e) => ({ src: 'modrinth', err: e })));
+  if (useCf) tasks.push(cfSearchMod({ kind, query, offset: perOffset, limit: perLimit, sort, mc, loader }).then((r) => ({ src: 'curseforge', r })).catch((e) => ({ src: 'curseforge', err: e })));
+  const settled = await Promise.all(tasks);
+  const ok = settled.filter((x) => x.r);
+  const errors = settled.filter((x) => x.err);
+  if (!ok.length) {
+    const e = errors[0] && errors[0].err;
+    throw new Error((e && e.message) || 'Каталог недоступен');
+  }
+  let hits = [];
+  let total = 0;
+  for (const x of ok) {
+    hits = hits.concat(x.r.hits || []);
+    total += Number(x.r.total) || 0;
+  }
+  if (dual && ok.length === 2) {
+    // Убираем дубли (один и тот же мод есть в обоих каталогах) и сортируем по популярности
+    const seenTitles = new Set();
+    hits = hits.filter((h) => {
+      const k = String(h.title || '').trim().toLowerCase();
+      if (!k) return true;
+      if (seenTitles.has(k)) return false;
+      seenTitles.add(k);
+      return true;
+    });
+    hits.sort((a, b) => (Number(b.downloads) || 0) - (Number(a.downloads) || 0));
+  }
+  return {
+    hits,
+    total,
+    offset: Number(offset) || 0,
+    limit: Number(limit) || 12,
+    warnings: errors.map((x) => `${x.src === 'curseforge' ? 'CurseForge' : 'Modrinth'}: ${(x.err && x.err.message) || 'недоступен'}`),
+    context: { mc, loader, kind, source: src },
+  };
+}
+
+async function getProject(idOrSlug, source = '') {
+  if (normSource(source) === 'curseforge' || /^cf-\d+$/i.test(String(idOrSlug || ''))) return cfProjectNorm(idOrSlug);
   return fetchJson(`${API}/project/${encodeURIComponent(idOrSlug)}`);
 }
 
@@ -243,9 +547,38 @@ function buildVersionData(v, kind) {
  * Возвращает ВСЕ доступные версии проекта Modrinth (включая старые и для других версий игры),
  * чтобы игрок мог сам выбрать нужную, а не только последнюю под текущую сборку.
  */
-async function listVersions(idOrSlug, { kind = 'mod', gameVersion = '', loader = '' } = {}) {
+async function listVersions(idOrSlug, { kind = 'mod', gameVersion = '', loader = '', source = '' } = {}) {
   kind = normKind(kind);
   if (!idOrSlug) throw new Error('Не указан проект');
+  const isCf = normSource(source) === 'curseforge' || /^cf-\d+$/i.test(String(idOrSlug || ''));
+  if (isCf) {
+    if (kind !== 'mod') throw new Error('CurseForge пока поддерживается только для модов');
+    const modId = cfIdOf(idOrSlug);
+    if (!modId) throw new Error('Не указан проект CurseForge');
+    const gv = String(gameVersion || '').trim();
+    const ld = String(loader || '').trim().toLowerCase();
+    const files = await cfFiles(modId, { gameVersion: gv, loader: ld });
+    const items = files.map((f) => {
+      const v = cfFileToVersion(f, kind);
+      return {
+        kind,
+        source: 'curseforge',
+        projectId: v.projectId,
+        versionId: v.versionId,
+        versionNumber: v.versionNumber,
+        versionType: v.versionType,
+        loaders: v.loaders,
+        gameVersions: v.gameVersions,
+        datePublished: v.datePublished,
+        downloads: Number(f.downloadCount) || 0,
+        fileName: v.fileName,
+        fileSize: v.size,
+        filesCount: 1,
+      };
+    });
+    items.sort((a, b) => String(b.datePublished).localeCompare(String(a.datePublished)));
+    return { items, total: items.length, kind, gameVersion: gv, loader: ld, source: 'curseforge' };
+  }
   const all = await fetchProjectVersions(idOrSlug);
   const gv = String(gameVersion || '').trim();
   const ld = String(loader || '').trim().toLowerCase();
@@ -276,9 +609,42 @@ async function listVersions(idOrSlug, { kind = 'mod', gameVersion = '', loader =
   return { items, total: items.length, kind, gameVersion: gv, loader: ld };
 }
 
-async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', kind = 'mod', mc: mcArg = null, loader: loaderArg = null } = {}) {
+async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', kind = 'mod', mc: mcArg = null, loader: loaderArg = null, source = '' } = {}) {
   kind = normKind(kind);
   const st = loadState();
+  const isCf = normSource(source) === 'curseforge' || (!source && /^cf-\d+$/i.test(String(idOrSlug || '')));
+  if (isCf) {
+    if (kind !== 'mod') throw new Error('CurseForge пока поддерживается только для модов');
+    const modId = cfIdOf(idOrSlug);
+    if (!modId) throw new Error('Не указан проект CurseForge');
+    const ctx = gameContext();
+    const mc = mcArg !== null && mcArg !== undefined ? String(mcArg).trim() : ctx.mc;
+    const loader = loaderArg !== null && loaderArg !== undefined ? String(loaderArg).trim().toLowerCase() : ctx.loader;
+    const cacheKey = `cf|${kind}|${modId}|${versionId || ''}|${versionNumber || ''}|${mc}|${loader}`;
+    const cached = st.latestCache[cacheKey];
+    if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.data;
+    let files;
+    if (versionId || versionNumber) files = await cfFiles(modId);
+    else files = await cfFiles(modId, { gameVersion: mc, loader });
+    if (versionId) {
+      files = files.filter((f) => String(f.id) === String(versionId));
+      if (!files.length) throw new Error('Выбранная версия не найдена у этого мода в CurseForge. Обновите список версий и попробуйте снова.');
+    } else if (versionNumber) {
+      files = files.filter((f) => String(f.displayName || '') === versionNumber || String(f.fileName || '') === versionNumber);
+      if (!files.length) throw new Error('Выбранная версия не найдена у этого мода в CurseForge. Обновите список версий и попробуйте снова.');
+    }
+    if (!files.length) {
+      const vLabel = mc ? ` для Minecraft ${mc}` : '';
+      const lName = loader === 'neoforge' ? 'NeoForge' : loader === 'fabric' ? 'Fabric' : loader === 'forge' ? 'Forge' : '';
+      throw new Error(`У мода нет версии${vLabel}${lName ? ` (${lName})` : ''} в CurseForge`);
+    }
+    const sorted = files.slice().sort((a, b) => String(b.fileDate || '').localeCompare(String(a.fileDate || '')));
+    const picked = sorted.find((f) => Number(f.releaseType) === 1) || sorted[0];
+    const data = cfFileToVersion(picked, kind);
+    st.latestCache[cacheKey] = { ts: Date.now(), data };
+    saveState();
+    return data;
+  }
   if (versionId) {
     // Пользователь явно выбрал конкретную версию в списке — ставим именно её,
     // даже если она предназначена для другой версии игры или загрузчика.
@@ -420,6 +786,8 @@ function emitProgress(payload) {
 
 async function installProject(projectId, slug, title, opts = {}) {
   const kind = normKind(opts.kind || 'mod');
+  const projectSource = normSource(opts.source) === 'curseforge' || /^cf-\d+$/i.test(String(projectId || '')) ? 'curseforge' : 'modrinth';
+  if (projectSource === 'curseforge' && kind !== 'mod') throw new Error('CurseForge пока поддерживается только для модов');
   const _depth = opts._depth || 0;
   const visited = opts._visited || new Set();
   const out = opts._out || { installed: [], unchanged: [], warnings: [], kind };
@@ -433,8 +801,11 @@ async function installProject(projectId, slug, title, opts = {}) {
   // Выбранную пользователем версию применяем только к самому проекту; зависимости берут актуальные совместимые.
   const version = await resolveVersion(projectId || slug, {
     kind,
+    source: projectSource,
     versionId: _depth === 0 ? String(opts.versionId || '') : '',
     versionNumber: _depth === 0 ? String(opts.versionNumber || '') : '',
+    mc: opts.mc || null,
+    loader: opts.loader || null,
   });
   // Пользователь сам выбрал версию (например, старую или для другого загрузчика) —
   // ставим её как есть, но с предупреждением о совместимости. Зависимости ставятся обычно.
@@ -444,7 +815,10 @@ async function installProject(projectId, slug, title, opts = {}) {
   const haveFile = have && have.fileName && fs.existsSync(path.join(dir, have.fileName));
   const sameFileOnDisk = fs.existsSync(path.join(dir, version.fileName));
   if (have && (have.versionId === version.versionId || sameFileOnDisk) && haveFile) {
-    out.unchanged.push({ projectId, title, versionNumber: have.versionNumber, fileName: have.fileName || version.fileName });
+    out.unchanged.push({
+      projectId, title, versionNumber: have.versionNumber, fileName: have.fileName || version.fileName,
+      source: projectSource, url: version.url, sha1: version.sha1 || '', size: version.size || 0,
+    });
   } else {
     if (kind === 'shader' && Array.isArray(version.loaders) && version.loaders.length && !version.loaders.includes('iris')) {
       out.warnings.push(`«${title || slug || projectId}» помечен только для OptiFine — в Iris может работать не полностью`);
@@ -452,7 +826,7 @@ async function installProject(projectId, slug, title, opts = {}) {
     let projMeta = {};
     if (kind !== 'mod') {
       try {
-        const p = await getProject(projectId);
+        const p = await getProject(projectId, projectSource);
         projMeta = { iconUrl: p.icon_url || '', description: p.description || '' };
       } catch {}
     }
@@ -461,6 +835,7 @@ async function installProject(projectId, slug, title, opts = {}) {
       slug,
       title,
       kind,
+      source: projectSource,
       iconUrl: projMeta.iconUrl,
       description: projMeta.description,
       ignoreCompat: explicitPick,
@@ -473,6 +848,10 @@ async function installProject(projectId, slug, title, opts = {}) {
       slug,
       title,
       kind,
+      source: projectSource,
+      url: version.url,
+      sha1: version.sha1 || '',
+      size: version.size || 0,
       versionNumber: version.versionNumber,
       fileName: report.file || version.fileName,
       status: report.status,
@@ -490,9 +869,10 @@ async function installProject(projectId, slug, title, opts = {}) {
       const alreadyFile = already && already.fileName && fs.existsSync(path.join(dir, already.fileName));
       if (already && alreadyFile) { visited.add(dep.project_id); continue; }
       try {
-        const proj = await getProject(dep.project_id);
+        const depSource = /^cf-\d+$/i.test(String(dep.project_id || '')) ? 'curseforge' : 'modrinth';
+        const proj = await getProject(dep.project_id, depSource);
         const depKind = kind === 'mod' ? 'mod' : proj.project_type === 'mod' ? 'mod' : proj.project_type === 'shader' ? 'shader' : proj.project_type === 'resourcepack' ? 'resourcepack' : kind;
-        await installProject(dep.project_id, proj.slug, proj.title, { kind: depKind, _depth: _depth + 1, _visited: visited, _out: out });
+        await installProject(dep.project_id, proj.slug, proj.title, { kind: depKind, source: depSource, _depth: _depth + 1, _visited: visited, _out: out });
       } catch (e) {
         out.warnings.push(`Зависимость ${dep.project_id} не установлена: ${e.message}`);
       }
@@ -602,13 +982,15 @@ function licenseText(lic) {
 }
 
 /** Подробности проекта Modrinth с переводом описания и галереей. */
-async function projectDetails(idOrSlug, kindHint = '') {
+async function projectDetails(idOrSlug, kindHint = '', source = '') {
   const key = String(idOrSlug || '');
   if (!key) throw new Error('Не указан проект');
-  const cached = detailsCache.get(key);
+  const src = normSource(source) === 'curseforge' || /^cf-\d+$/i.test(key) ? 'curseforge' : 'modrinth';
+  const cacheKey = `${src}|${key}`;
+  const cached = detailsCache.get(cacheKey);
   if (cached && Date.now() - cached.ts < DETAILS_TTL) return cached.data;
 
-  const p = await getProject(key);
+  const p = await getProject(key, src);
   const rawDesc = String(p.description || '').trim();
   const rawBody = String(p.body || '');
   const kind = kindFromType(p.project_type) || normKind(kindHint);
@@ -633,7 +1015,7 @@ async function projectDetails(idOrSlug, kindHint = '') {
   }
 
   const data = {
-    source: 'modrinth',
+    source: src,
     kind,
     projectId: p.id,
     slug: p.slug || '',
@@ -666,7 +1048,7 @@ async function projectDetails(idOrSlug, kindHint = '') {
     installed: installedInfo(p.id),
     projectType: p.project_type || '',
   };
-  detailsCache.set(key, { ts: Date.now(), data });
+  detailsCache.set(cacheKey, { ts: Date.now(), data });
   if (detailsCache.size > 80) {
     for (const k of detailsCache.keys()) { detailsCache.delete(k); if (detailsCache.size <= 60) break; }
   }
@@ -772,8 +1154,9 @@ async function itemDetails(args = {}) {
       if (entry) projectId = entry.projectId;
     }
     if (projectId || slug) {
+      const src = normSource(args.source) === 'curseforge' || /^cf-\d+$/i.test(projectId) ? 'curseforge' : 'modrinth';
       try {
-        const d = await projectDetails(projectId || slug, 'mod');
+        const d = await projectDetails(projectId || slug, 'mod', src);
         if (m) {
           d.local = localModDetails(m);
           if (!d.installed) d.installed = { kind: 'mod', version: m.version || '', fileName: m.fileName, enabled: !!m.enabled };
@@ -781,7 +1164,7 @@ async function itemDetails(args = {}) {
         return d;
       } catch (e) {
         if (!m) throw e;
-        if (!m.description) throw new Error(`Не удалось загрузить описание с Modrinth: ${e.message}`);
+        if (!m.description) throw new Error(`Не удалось загрузить описание с ${src === 'curseforge' ? 'CurseForge' : 'Modrinth'}: ${e.message}`);
       }
     }
     if (!m) throw new Error('Мод не найден в папке mods');
@@ -883,8 +1266,25 @@ async function importFromUrl(rawUrl) {
     };
   }
 
-  if (/curseforge\.com$/.test(host)) {
-    throw new Error('Ссылки CurseForge пока не поддерживаются. Используйте Modrinth или прямую ссылку на .jar');
+  if (/(^|\.)curseforge\.com$/.test(host)) {
+    const cm = u.pathname.match(/^\/minecraft\/mc-mods\/([^/]+)/);
+    if (!cm) throw new Error('Не похоже на ссылку на мод CurseForge (нужен вид curseforge.com/minecraft/mc-mods/название)');
+    const slug = decodeURIComponent(cm[1]);
+    emitProgress({ kind, stage: 'resolving', text: 'Поиск мода на CurseForge…', progress: 0 });
+    const proj = await cfProjectNorm(slug);
+    const res = await installProject(proj.id, proj.slug, proj.title, { source: 'curseforge' });
+    bus.emit('mods:changed');
+    identifyAt = 0;
+    const first = res.installed.find((x) => x.projectId === proj.id);
+    return {
+      status: first ? first.status : 'unchanged',
+      source: input,
+      name: proj.title,
+      file: first?.fileName || loadState().projects[proj.id]?.fileName || '',
+      reason: res.installed.length ? '' : 'Уже установлен',
+      extra: res.installed.filter((x) => x.projectId !== proj.id),
+      warnings: res.warnings,
+    };
   }
 
   // Прямая ссылка на файл

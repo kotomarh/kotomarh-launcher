@@ -25,12 +25,18 @@ const { readJson, writeJson, ensureDir, hashFileSync, downloadToFile, nowStamp, 
 const NTFY = 'https://ntfy.sh';
 const TOPIC_P = 'kotomarh1p';
 const TOPIC_I = 'kotomarh1i';
-const ONLINE_MS = 150000;          // 2,5 мин: heartbeat раз в минуту + запас
-const PRESENCE_EVERY = 60000;      // heartbeat «я онлайн»
+// ntfy.sh бесплатно пропускает ~250 сообщений в сутки на IP, поэтому «я онлайн»
+// шлём редко (раз в 9 минут), а запас на потерю пакетов держим большим (25 минут).
+// Раньше heartbeat шёл раз в минуту и к вечеру упирался в лимит — человек «пропадал» из онлайна.
+const ONLINE_MS = 25 * 60 * 1000;  // 25 мин: heartbeat раз в 9 минут + запас
+const PRESENCE_EVERY = 9 * 60 * 1000; // heartbeat «я онлайн»
 const STREAM_WATCHDOG_MS = 180000; // стрим молчит дольше 3 мин — переподключаем
 const STREAM_RETRY_MIN = 3000;
 const STREAM_RETRY_MAX = 30000;
-const DAY_PRESENCE_LIMIT = 190;    // дневной бюджет на heartbeat (лимит ntfy.sh — 250 сообщений/сутки)
+const DAY_PRESENCE_LIMIT = 190;    // сколько сообщений в сутки максимум тратим на плановый heartbeat
+const DAY_MSG_LIMIT = 230;         // общий безопасный предел (реальный лимит ntfy.sh ~250/сутки на IP)
+const FORCE_MIN_GAP = 6000;        // принудительные публикации не чаще раза в 6 секунд (пачка событий запуска игры схлопывается в одну)
+const FALLBACK_POLL_EVERY = 40000; // если потоковый стрим не подключён — опрашиваем presence/инбокс сами
 const CHUNK = 2400;
 const MAX_CHAT = 500;
 const BIO_MAX = 140;
@@ -54,6 +60,21 @@ let publicIp = '';
 let publicIpAt = 0;
 let publicIpBusy = false;
 let publishSoonTimer = null;
+let publishSoonForce = false;
+let lastForcePublishAt = 0;
+let lastPublishOkAt = 0;
+let lastPublishError = '';
+let lastPublishErrorAt = 0;
+let relayQuotaUntil = 0;
+let streamConnected = false;
+// Хуки для модуля групп: дополнительные топики в общем стриме и обработчики входящих.
+const extraHooks = { extraTopics: null, onExtraMessage: null, onInboxExtra: null };
+function setHooks(h) {
+  if (!h || typeof h !== 'object') return;
+  for (const k of ['extraTopics', 'onExtraMessage', 'onInboxExtra']) {
+    if (typeof h[k] === 'function' || h[k] === null) extraHooks[k] = h[k];
+  }
+}
 const signature = new Map(); // friendId → строка для отслеживания изменений
 let streamAbort = null;
 let streamTopics = '';
@@ -260,6 +281,12 @@ function relayHttpError(res, txt) {
   const err = new Error(msg);
   err.status = res.status;
   if (code) err.relayCode = code;
+  if (res.status === 429) {
+    const retry = Number(res.headers.get('retry-after')) || 0;
+    const nextUtcMidnight = Math.ceil((Math.floor(Date.now() / 86400000) + 1) * 86400 - Date.now() / 1000);
+    if (code === 42908 || /daily message quota|daily limit/i.test(txt)) err.retryAfterSec = retry > 0 ? retry : nextUtcMidnight;
+    else if (retry > 0) err.retryAfterSec = retry;
+  }
   return err;
 }
 
@@ -272,7 +299,11 @@ async function publish(topic, payload, opts = {}) {
   }, Number(opts.timeout) || 8000);
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
-    throw relayHttpError(res, txt);
+    const err = relayHttpError(res, txt);
+    if (err.retryAfterSec) {
+      relayQuotaUntil = Math.max(relayQuotaUntil, Date.now() + Math.max(10, Number(err.retryAfterSec) || 0) * 1000);
+    }
+    throw err;
   }
   try { await res.arrayBuffer(); } catch {}
   if (!opts.noCount && state && epoch === accountEpoch) {
@@ -315,6 +346,11 @@ function wantedStreamTopics() {
   const list = [inboxTopic(identity.id)];
   for (const f of state.friends) {
     if (f && f.id && f.id !== identity.id) list.push(presenceTopic(f.id));
+  }
+  if (extraHooks.extraTopics) {
+    try {
+      for (const t of extraHooks.extraTopics() || []) if (t) list.push(String(t));
+    } catch {}
   }
   return list.join(',');
 }
@@ -368,6 +404,7 @@ async function streamLoop() {
     }
     if (!res.body) throw new Error('Пустой ответ релея');
     connected = true;
+    if (token === streamToken && epoch === accountEpoch) streamConnected = true;
     streamLastDataAt = Date.now();
     const reader = res.body.getReader();
     const dec = new TextDecoder();
@@ -393,6 +430,7 @@ async function streamLoop() {
   }
   // Если этот цикл уже заменён kickStream или аккаунт переключён — ничего не делаем
   if (token !== streamToken || epoch !== accountEpoch) return;
+  streamConnected = false;
   streamAbort = null;
   streamTopics = '';
   if (!initialized) return;
@@ -425,7 +463,16 @@ async function handleStreamMessage(obj) {
       if (wantedStreamTopics() !== streamTopics) kickStream(80);
       return;
     }
-    if (!String(obj.topic || '').startsWith(TOPIC_P)) return;
+    if (!String(obj.topic || '').startsWith(TOPIC_P)) {
+      // Сообщения групп (топики kotomarh1g…)
+      if (!extraHooks.onExtraMessage) return;
+      if (obj.id && seen.has(obj.id)) return;
+      let gp;
+      try { gp = JSON.parse(obj.message); } catch { return; }
+      if (!gp || typeof gp !== 'object') return;
+      try { await extraHooks.onExtraMessage(String(obj.topic || ''), gp, obj); } catch {}
+      return;
+    }
     if (obj.id && seen.has(obj.id)) return;
     let p;
     try { p = JSON.parse(obj.message); } catch { return; }
@@ -608,33 +655,68 @@ function myPresence() {
   };
 }
 
+function quotaWaitLeftMs() {
+  return relayQuotaUntil > Date.now() ? relayQuotaUntil - Date.now() : 0;
+}
+
 async function publishPresence(opts = {}) {
   if (!identity || !state) return false;
   const epoch = accountEpoch;
   const myId = identity.id;
+  // Если релей уже ответил «суточный лимит исчерпан», не долбим его впустую до сброса квоты.
+  if (!opts.offline && quotaWaitLeftMs() > 0) return false;
   // Плановый heartbeat не тратит последние сообщения дневного лимита ntfy.sh;
   // важные изменения (force) и сообщение «вышел из игры» отправляются всегда.
-  if (!opts.force && dayMsgsUsed() >= DAY_PRESENCE_LIMIT) return false;
+  if (!opts.force && (dayMsgsUsed() >= DAY_PRESENCE_LIMIT || dayMsgsUsed() >= DAY_MSG_LIMIT)) return false;
   const payload = myPresence();
   if (opts.offline) payload.offline = true;
   try {
     if (!opts.offline) await refreshPublicIp();
     // Аккаунт успели сменить, пока узнавали IP — чужой профиль не отправляем.
     if (epoch !== accountEpoch || !identity || identity.id !== myId) return false;
+    // Пока узнавали IP, мог истечь суточный лимит — перепроверяем перед отправкой.
+    if (!opts.offline && quotaWaitLeftMs() > 0) return false;
     await publish(presenceTopic(myId), payload, { timeout: Number(opts.timeout) || 8000, noCount: !!opts.noCount });
+    lastPublishOkAt = Date.now();
+    lastPublishError = '';
+    lastPublishErrorAt = 0;
     return true;
-  } catch {
+  } catch (e) {
+    if (e && (e.relayCode === 42908 || (e.status === 429 && e.retryAfterSec))) {
+      // Суточный лимит общий для чатов и статусов: запоминаем, когда релей снова оживёт.
+      const until = Date.now() + Math.max(30, Number(e.retryAfterSec) || 0) * 1000;
+      relayQuotaUntil = Math.max(relayQuotaUntil, until);
+    }
+    if (e && e.message) { lastPublishError = e.message; lastPublishErrorAt = Date.now(); }
     return false;
   }
 }
 
 function publishPresenceSoon(opts = {}) {
-  if (publishSoonTimer) return;
   const force = !!(opts && opts.force);
-  publishSoonTimer = setTimeout(() => {
+  // Важное событие (запуск игры, сервер, смена ника) не теряется, даже если
+  // в этот момент уже запланирована отложенная публикация: поднимаем её до force.
+  if (force) publishSoonForce = true;
+  if (publishSoonTimer) return;
+  const fire = () => {
     publishSoonTimer = null;
-    publishPresence({ force }).catch(() => {});
-  }, 350);
+    const f = publishSoonForce;
+    publishSoonForce = false;
+    // Схлопываем частые force-события (запуск игры порождает несколько подряд),
+    // чтобы не жечь лимит ntfy.sh пачкой одинаковых presence.
+    if (f) {
+      const wait = Math.max(0, FORCE_MIN_GAP - (Date.now() - lastForcePublishAt));
+      if (wait > 0) {
+        publishSoonForce = true;
+        publishSoonTimer = setTimeout(fire, wait);
+        if (publishSoonTimer.unref) publishSoonTimer.unref();
+        return;
+      }
+      lastForcePublishAt = Date.now();
+    }
+    publishPresence({ force: f }).catch(() => {});
+  };
+  publishSoonTimer = setTimeout(fire, 350);
   if (publishSoonTimer.unref) publishSoonTimer.unref();
 }
 
@@ -998,6 +1080,12 @@ async function handleInbox(msg) {
       pendingReq.delete(String(p.reqId || ''));
       pending.reject(new Error('Друг не смог отправить сборку: ' + (p.reason || 'ошибка')));
     }
+    return;
+  }
+
+  // Приглашения и прочие сообщения групп (grp-…) приходят в личный инбокс.
+  if (String(p.t || '').startsWith('grp-') && extraHooks.onInboxExtra) {
+    try { await extraHooks.onInboxExtra(p, { id: fromId, nick: String(from.nick || '').slice(0, 32) }, msg); } catch {}
   }
 }
 
@@ -1033,9 +1121,14 @@ async function pollPresence() {
   const prevSigs = new Map(state.friends.map((f) => [f.id, friendSig(f)]));
   try {
     const topics = fids.map(presenceTopic).join(',');
-    const since = Math.max(0, Math.floor((Date.now() - 60000) / 1000));
+    const now = Date.now();
+    // Опрашиваем с запасом 15 секунд от прошлого успешного опроса, чтобы не терять
+    // presence при обрывах потока; в первый раз — минута.
+    const from = lastPresencePollAt ? lastPresencePollAt - 15000 : now - 60000;
+    const since = Math.max(0, Math.floor(Math.max(now - 6 * 3600 * 1000, from) / 1000));
     const list = await pollTopicList(topics, since);
     if (epoch !== accountEpoch || !initialized || !identity || identity.id !== myId) return;
+    lastPresencePollAt = now;
     let dirty = false;
     // Сортируем по времени, чтобы последние данные были применены последними
     list.sort((a, b) => (a.time || 0) - (b.time || 0));
@@ -1127,8 +1220,24 @@ function getState() {
     },
     friends: state.friends.map(viewFriend),
     note: relayNote,
-    relayOk: null,
+    relayOk: relayOk(),
+    relay: {
+      ok: relayOk(),
+      dayMsgs: dayMsgsUsed(),
+      dayLimit: DAY_MSG_LIMIT,
+      error: lastPublishError || (quotaWaitLeftMs() > 0 ? 'Суточный лимит публичного релея ntfy.sh исчерпан — статус и чат заработают после сброса квоты.' : ''),
+      quotaBlocked: quotaWaitLeftMs() > 0,
+      quotaUntil: relayQuotaUntil || 0,
+      streamConnected: !!streamConnected,
+      streamStaleMs: streamLastDataAt ? Math.max(0, Date.now() - streamLastDataAt) : 0,
+      lastOkAt: lastPublishOkAt,
+      lastErrorAt: lastPublishErrorAt,
+    },
   };
+}
+
+function relayOk() {
+  return quotaWaitLeftMs() <= 0 && (!lastPublishErrorAt || lastPublishErrorAt < lastPublishOkAt);
 }
 
 function setBio(text) {
@@ -1613,16 +1722,26 @@ function init(initialGameStatus, initialServerStatus) {
   pollInbox().catch(() => {});
   pollPresence().catch(() => {});
   scheduleStream(60);
-  // Heartbeat «я онлайн» раз в минуту, пока не исчерпан дневной бюджет сообщений ntfy.sh
+  // Heartbeat «я онлайн» раз в 9 минут, пока не исчерпан дневной бюджет сообщений ntfy.sh.
+  // Плюс если релей сообщил об исчерпании квоты — не шлём до её сброса.
   const t1 = setInterval(() => {
-    try { if (dayMsgsUsed() < DAY_PRESENCE_LIMIT) publishPresence().catch(() => {}); } catch {}
+    try {
+      if (quotaWaitLeftMs() > 0) return;
+      if (dayMsgsUsed() < DAY_PRESENCE_LIMIT) publishPresence().catch(() => {});
+    } catch {}
   }, PRESENCE_EVERY);
-  // Сторож стрима: молчит дольше 3 минут — переподключаем; если стрим не запущен — запускаем
+  // Сторож стрима: молчит дольше 3 минут — переподключаем; если стрим не запущен — запускаем.
+  // Пока потокового соединения нет, подстраховываемся обычным опросом presence и инбокса.
   const t2 = setInterval(() => {
     try {
       if (!initialized) return;
       if (streamAbort && Date.now() - streamLastDataAt > STREAM_WATCHDOG_MS) kickStream(50);
       else if (!streamAbort && !streamRetryTimer) scheduleStream(50);
+      const streamFresh = streamConnected && streamLastDataAt && Date.now() - streamLastDataAt < STREAM_WATCHDOG_MS;
+      if (!streamFresh) {
+        if (Date.now() - lastPresencePollAt > FALLBACK_POLL_EVERY) pollPresence().catch(() => {});
+        if (Date.now() - lastInboxAt > FALLBACK_POLL_EVERY) pollInbox().catch(() => {});
+      }
     } catch {}
   }, 30000);
   const t3 = setInterval(() => { refreshPublicIp().catch(() => {}); }, 5 * 60 * 1000);
@@ -1655,7 +1774,9 @@ function stopRuntime(offline) {
   timers = [];
   if (streamRetryTimer) { try { clearTimeout(streamRetryTimer); } catch {} streamRetryTimer = null; }
   if (publishSoonTimer) { try { clearTimeout(publishSoonTimer); } catch {} publishSoonTimer = null; }
+  publishSoonForce = false;
   if (streamAbort) { try { streamAbort.abort(); } catch {} streamAbort = null; }
+  streamConnected = false;
   streamTopics = '';
   for (const [, p] of pendingReq) {
     try { clearTimeout(p.timer); } catch {}
@@ -1701,10 +1822,16 @@ function resetRuntime() {
   streamBackoff = STREAM_RETRY_MIN;
   streamStartedAt = 0;
   streamLastDataAt = 0;
+  streamConnected = false;
   inboxBusy = false;
   presenceBusy = false;
   lastInboxAt = 0;
   lastPresencePollAt = 0;
+  lastForcePublishAt = 0;
+  lastPublishOkAt = 0;
+  lastPublishError = '';
+  lastPublishErrorAt = 0;
+  relayQuotaUntil = 0;
   buildCache.files = {};
   buildCache.sig = '';
   onlineMemo.clear();
@@ -1744,6 +1871,7 @@ module.exports = {
   requestBuild, getBundle, checkBuild, installBuild, syncGame, onLan, syncServer, accountChanged, reloadAccount,
   normalizeId, formatId,
   buildInfoFor: (info, withManifest) => buildInfo(!!withManifest, info),
-  // для тестов
+  // для модуля групп и тестов
+  setHooks, kickStream, publishRelay: publish, inboxTopic, quotaWaitLeftMs, pollTopicList,
   _paths: { identityFile, stateFile, headsDir },
 };

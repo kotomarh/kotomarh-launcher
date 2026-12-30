@@ -36,6 +36,7 @@ const skins = require('./lib/skins');
 const skinsCatalog = require('./lib/skins-catalog');
 const friends = require('./lib/friends');
 const social = require('./lib/social');
+const groups = require('./lib/groups');
 const server = require('./lib/server');
 const radmin = require('./lib/radmin');
 const profile = require('./lib/profile');
@@ -150,6 +151,7 @@ function notifyAccountChanged(mode) {
     if (!(social.isInitialized && social.isInitialized())) return;
     if (mode === 'account' && typeof social.reloadAccount === 'function') {
       social.reloadAccount();
+      try { if (typeof groups.reload === 'function') groups.reload(); } catch {}
       try { if (win && !win.isDestroyed()) win.webContents.send('social:event', { type: 'account' }); } catch {}
     } else if (typeof social.accountChanged === 'function') {
       social.accountChanged();
@@ -427,13 +429,14 @@ function registerIpc() {
   ipcMain.handle('catalog:versions', wrap(async (args) => {
     const a = args || {};
     const id = a.idOrSlug || a.projectId || a.slug || '';
-    return catalog.listVersions(id, { kind: a.kind || 'mod', gameVersion: a.gameVersion || '', loader: a.loader || '' });
+    return catalog.listVersions(id, { kind: a.kind || 'mod', gameVersion: a.gameVersion || '', loader: a.loader || '', source: a.source || '' });
   }));
   ipcMain.handle('catalog:translate', wrap(async (texts) => translate.translateMany(Array.isArray(texts) ? texts : [])));
   ipcMain.handle('catalog:install', wrap(async (args) => {
     const { projectId, slug, title } = args || {};
     const kind = args && args.kind && args.kind !== 'mod' ? packs.normKind(args.kind) : 'mod';
-    const picked = { kind: 'mod', versionId: args && args.versionId ? String(args.versionId) : '', versionNumber: args && args.versionNumber ? String(args.versionNumber) : '' };
+    const source = args && args.source === 'curseforge' ? 'curseforge' : '';
+    const picked = { kind: 'mod', source, versionId: args && args.versionId ? String(args.versionId) : '', versionNumber: args && args.versionNumber ? String(args.versionNumber) : '', mc: args && args.mc ? String(args.mc) : '', loader: args && args.loader ? String(args.loader) : '' };
     if (kind === 'mod') return catalog.installProject(projectId, slug || '', title || '', picked);
     let iris = null;
     if (kind === 'shader') {
@@ -661,6 +664,20 @@ function registerIpc() {
   ipcMain.handle('server:stop', wrap(async () => server.stop()));
   ipcMain.handle('server:log', wrap(async () => server.readLog()));
 
+  // ---------- Группы друзей: чат, общие миры и сборки, запуск сервера ----------
+  ipcMain.handle('groups:state', wrap(async () => groups.getState()));
+  ipcMain.handle('groups:create', wrap(async (name) => groups.createGroup(name)));
+  ipcMain.handle('groups:remove', wrap(async (id) => groups.removeGroup(id)));
+  ipcMain.handle('groups:setActive', wrap(async (id) => groups.setActive(id)));
+  ipcMain.handle('groups:invite', wrap(async (id, friendId) => groups.inviteFriend(id, friendId)));
+  ipcMain.handle('groups:respondInvite', wrap(async (gid, accept) => groups.respondInvite(gid, !!accept)));
+  ipcMain.handle('groups:send', wrap(async (id, text) => groups.sendChat(id, text)));
+  ipcMain.handle('groups:localWorlds', wrap(async () => groups.listLocalWorlds()));
+  ipcMain.handle('groups:shareWorld', wrap(async (gid, opts) => groups.shareWorld(gid, opts || {})));
+  ipcMain.handle('groups:syncWorld', wrap(async (gid, wid) => groups.syncWorld(gid, wid)));
+  ipcMain.handle('groups:startServer', wrap(async (gid, wid, opts) => groups.startGroupServer(gid, wid, opts || {})));
+  ipcMain.handle('groups:installMod', wrap(async (gid, wid, opts) => groups.installModToWorld(gid, wid, opts || {})));
+
   // ---------- Radmin VPN (подключение друзей в обход CGNAT) ----------
   ipcMain.handle('radmin:scan', wrap(async () => radmin.scan()));
   ipcMain.handle('radmin:open', wrap(async () => {
@@ -709,7 +726,7 @@ function registerIpc() {
 function setupBus() {
   const forward = [
     'mods:changed', 'packs:identified', 'catalog:progress', 'boost:progress', 'ai:event',
-    'launch:event', 'launch:changed', 'social:event', 'server:changed',
+    'launch:event', 'launch:changed', 'social:event', 'server:changed', 'groups:changed',
     'updates:changed',
     'perf:sample', 'perf:state', 'perf:saved',
   ];
@@ -728,7 +745,7 @@ function setupBus() {
   bus.on('game:lan', (payload) => { try { social.onLan(payload && payload.port); } catch {} });
   bus.on('launch:changed', () => { try { if (social.isInitialized()) social.syncGame(game.getStatus()); } catch {} });
   // Сервер запущен/остановлен/изменилось число игроков — сообщаем друзьям через presence
-  bus.on('server:changed', () => { try { social.syncServer(server.getStatus()); } catch {} });
+  bus.on('server:changed', () => { try { social.syncServer(server.getStatus()); } catch {} try { groups.onServerChanged(server.getStatus()); } catch {} });
   // Автозапись при запуске игры (если включена в настройках аналитики)
   bus.on('launch:changed', () => {
     try {
@@ -901,6 +918,7 @@ if (!gotLock) {
     helper.start().catch(() => {});
     try { server.init(); } catch {}
     try { social.init(game.getStatus(), server.getStatus()); } catch (e) { console.error('[social] init:', e && e.message); }
+    try { groups.init(); } catch (e) { console.error('[groups] init:', e && e.message); }
     try { updater.init(); } catch (e) { console.error('[updater] init:', e && e.message); }
     setTimeout(() => {
       catalog.identifyInstalled(true).catch(() => {});
@@ -925,6 +943,7 @@ if (!gotLock) {
     } catch {}
     try { helper.stop(); } catch {}
     try { perf.shutdown(); } catch {}
+    try { groups.shutdown(); } catch {}
     try { social.shutdown(); } catch {}
     try { updater.shutdown(); } catch {}
   });
