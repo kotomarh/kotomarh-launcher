@@ -276,7 +276,7 @@ async function listVersions(idOrSlug, { kind = 'mod', gameVersion = '', loader =
   return { items, total: items.length, kind, gameVersion: gv, loader: ld };
 }
 
-async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', kind = 'mod' } = {}) {
+async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', kind = 'mod', mc: mcArg = null, loader: loaderArg = null } = {}) {
   kind = normKind(kind);
   const st = loadState();
   if (versionId) {
@@ -293,10 +293,19 @@ async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', ki
     saveState();
     return pickedData;
   }
-  const { mc, loader } = gameContext();
-  const cacheKey = `${kind}|v2|${idOrSlug}|${mc}|${loader}|${versionNumber || 'latest'}`;
+  const ctx = gameContext();
+  // Явно переданный контекст (например, из подбора оптимизаций) важнее глобального:
+  // так версия не может случайно подобраться под другой загрузчик или версию игры.
+  const mc = mcArg !== null && mcArg !== undefined ? String(mcArg).trim() : ctx.mc;
+  const loader = loaderArg !== null && loaderArg !== undefined ? String(loaderArg).trim().toLowerCase() : ctx.loader;
+  const cacheKey = `${kind}|v3|${idOrSlug}|${mc}|${loader}|${versionNumber || 'latest'}`;
   const cached = st.latestCache[cacheKey];
-  if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.data;
+  if (cached && Date.now() - cached.ts < CACHE_TTL) {
+    const cLoaders = (cached.data.loaders || []).map((x) => String(x).toLowerCase());
+    const cGvs = cached.data.gameVersions || [];
+    const okCtx = (!mc || cGvs.includes(mc)) && (kind !== 'mod' || !loader || cLoaders.includes(loader));
+    if (okCtx) return cached.data;
+  }
 
   const params = new URLSearchParams();
   if (mc) params.set('game_versions', JSON.stringify([mc]));
@@ -305,7 +314,11 @@ async function resolveVersion(idOrSlug, { versionNumber = '', versionId = '', ki
   let versions = await fetchJson(`${API}/project/${encodeURIComponent(idOrSlug)}/version${q ? '?' + q : ''}`);
   if (!Array.isArray(versions)) versions = [];
   // Для паков оставляем только версии, где реально указана наша версия игры
-  if (mc) versions = versions.filter((v) => !Array.isArray(v.game_versions) || !v.game_versions.length || v.game_versions.includes(mc));
+  if (mc) versions = versions.filter((v) => Array.isArray(v.game_versions) && v.game_versions.includes(mc));
+  // Защита от кэша/ответа API с чужим загрузчиком: мод обязан поддерживать загрузчик сборки
+  if (kind === 'mod' && loader) {
+    versions = versions.filter((v) => (Array.isArray(v.loaders) ? v.loaders : []).map((x) => String(x).toLowerCase()).includes(loader));
+  }
   if (versionNumber) {
     const exact = versions.find((v) => v.version_number === versionNumber);
     if (exact) versions = [exact];

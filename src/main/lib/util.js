@@ -14,7 +14,10 @@ function ensureDir(dir) {
 
 function readJson(file, fallback) {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    // Некоторые редакторы (и ИИ-помощник через PowerShell) сохраняют JSON с UTF-8 BOM —
+    // JSON.parse такой файл не читает, поэтому BOM отрезаем.
+    const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+    return JSON.parse(text);
   } catch {
     return fallback;
   }

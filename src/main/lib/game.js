@@ -22,6 +22,7 @@ const state = {
   pending: 0, // запуски, которые ещё готовятся (процесс ещё не создан)
   seq: 0,
   lastExit: null, // { code, crashFile, error, logFile, at } — для показа статуса после выхода
+  verifying: false, // идёт тихая проверка запуска (блокирует обычный запуск)
 };
 
 function emit(evt) {
@@ -480,6 +481,7 @@ function getStatus() {
 }
 
 async function launch(opts = {}) {
+  if (state.verifying) throw new Error('Идёт тихая проверка запуска игры — подождите несколько секунд.');
   const active = activeInstances();
   if (active.length + state.pending >= MAX_INSTANCES) {
     throw new Error(active.length >= MAX_INSTANCES
@@ -671,4 +673,152 @@ async function integrityCheck() {
   };
 }
 
-module.exports = { launch, stopGame, getStatus, integrityCheck, prepareLaunch, rulesAllow, collectLibraries };
+// ---------- Тихая проверка запуска (для подбора оптимизаций) ----------
+// Запускает игру скрытым процессом с теми же аргументами и javaagent, читает logs/latest.log,
+// ждёт главное меню (или ошибку загрузки модов) и сразу закрывает процесс.
+// Возвращает { attempted, ok, reason, logFile, elapsedMs }. attempted:false — проверка пропущена.
+
+const VERIFY_FAIL_RE = /Mod loading has failed|Incompatible mods found|Missing or unsupported mandatory dependencies|Mixin apply failed|Mixin transformation .*failed|Critical injection failure|The game crashed whilst|Failed to start Minecraft|Fatal error|A potential solution has been determined|Exception in thread "main"|java\.lang\.NoSuchMethodError|java\.lang\.IncompatibleClassChangeError/i;
+const VERIFY_OK_RE = /Sound engine started|Narrator library for .* successfully loaded|TextureAtlas.*Created: \d+x\d+/i;
+
+function extendVerifyReason(text, fallback) {
+  const lines = String(text || '')
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const specific = lines.filter((l) => /Caused by:|requires|depends on|incompatible with|is missing|Mixin apply failed|Mixin transformation|NoSuchMethodError|NoClassDefFoundError|ClassNotFoundException|Mod loading has failed|Critical injection failure|Exception in thread "main"/i.test(l) && !/^Incompatible mods found!?$/i.test(l));
+  const pick = (specific.length ? specific.slice(0, 3) : lines.filter((l) => VERIFY_FAIL_RE.test(l)).slice(0, 2)).join(' · ');
+  const tail = lines.slice(-3).join(' · ');
+  const out = (pick || tail || fallback || 'Игра завершилась при запуске').replace(/\s+/g, ' ');
+  return out.length > 420 ? out.slice(0, 417) + '…' : out;
+}
+
+async function verifyLaunchSilently({ versionId, timeoutMs = 150000, onProgress } = {}) {
+  const say = (text) => { try { if (onProgress) onProgress(text); } catch {} };
+  if (activeInstances().length || state.pending > 0 || state.verifying) {
+    return { attempted: false, skipped: true, ok: false, reason: 'Игра уже запущена — тихая проверка пропущена.', logFile: '', elapsedMs: 0 };
+  }
+  state.verifying = true;
+  let prepared;
+  try {
+    prepared = await prepareLaunch({ versionId: versionId ? String(versionId) : undefined, onProgress: say });
+  } catch (e) {
+    state.verifying = false;
+    return { attempted: false, skipped: true, ok: false, reason: 'Не удалось подготовить проверочный запуск: ' + ((e && e.message) || String(e)), logFile: '', elapsedMs: 0 };
+  }
+  try {
+  const instDir = prepared.cwd;
+  const logsDir = ensureDir(path.join(instDir, 'logs'));
+  const latestLog = path.join(logsDir, 'latest.log');
+  let baseStat = null;
+  try { baseStat = fs.statSync(latestLog); } catch {}
+  let launchExe = prepared.javaPath;
+  if (/java\.exe$/i.test(launchExe)) {
+    const javaw = path.join(path.dirname(launchExe), 'javaw.exe');
+    try { if (fs.existsSync(javaw)) launchExe = javaw; } catch {}
+  }
+  // Прячем раннее окно загрузки NeoForge/Forge и передаём те же аргументы, что и при обычном запуске.
+  const args = prepared.args.slice();
+  const mainIdx = args.indexOf(prepared.vj.mainClass);
+  const quietProps = ['-Dfml.earlyprogresswindow=false', '-Dfml.skipEarlyLoadingScreen=true'];
+  if (mainIdx >= 0) args.splice(mainIdx, 0, ...quietProps);
+  else args.unshift(...quietProps);
+
+  let logFile = path.join(logsDir, `quickcheck-${nowStamp()}.log`);
+  if (fs.existsSync(logFile)) logFile = path.join(logsDir, `quickcheck-${nowStamp()}-${Math.random().toString(36).slice(2, 6)}.log`);
+  const stream = fs.createWriteStream(logFile, { flags: 'a' });
+  stream.write(`[Kotomarh Launcher] Тихая проверка запуска ${prepared.info.versionId}\n[args] ${args.join(' ')}\n\n`);
+  say('Запускаю игру в фоне для проверки модов…');
+  let proc;
+  try {
+    proc = spawn(launchExe, args, {
+      cwd: instDir,
+      windowsHide: true,
+      env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (e) {
+    stream.end();
+    state.verifying = false;
+    try { cleanupNativesDir(prepared.nativesDir); } catch {}
+    return { attempted: false, skipped: true, ok: false, reason: 'Не удалось запустить Java для проверки: ' + e.message, logFile, elapsedMs: 0 };
+  }
+  let output = '';
+  let exited = false;
+  let exitCode = null;
+  let spawnError = null;
+  const onData = (buf) => {
+    try { stream.write(buf); } catch {}
+    output = (output + buf.toString('utf8')).slice(-30000);
+  };
+  proc.stdout.on('data', onData);
+  proc.stderr.on('data', onData);
+  proc.on('error', (e) => { spawnError = e; exited = true; });
+  proc.on('exit', (code) => { exited = true; exitCode = code; });
+
+  const startedAt = Date.now();
+  let result = null;
+  const readLatest = () => {
+    try {
+      const st = fs.statSync(latestLog);
+      const changed = !baseStat || st.mtimeMs > baseStat.mtimeMs + 5 || st.size !== baseStat.size;
+      if (!changed) return '';
+      const fd = fs.openSync(latestLog, 'r');
+      try {
+        const size = Math.min(st.size, 300 * 1024);
+        const buf = Buffer.alloc(size);
+        fs.readSync(fd, buf, 0, size, Math.max(0, st.size - size));
+        return buf.toString('utf8');
+      } finally {
+        try { fs.closeSync(fd); } catch {}
+      }
+    } catch {
+      return '';
+    }
+  };
+
+  say('Жду загрузку модов и главное меню…');
+  while (Date.now() - startedAt < timeoutMs) {
+    await sleep(800);
+    const combined = readLatest() + '\n' + output;
+    const failMatch = combined.match(VERIFY_FAIL_RE);
+    if (failMatch) {
+      result = { attempted: true, ok: false, reason: extendVerifyReason(combined, failMatch[0]) };
+      break;
+    }
+    if (VERIFY_OK_RE.test(combined)) {
+      result = { attempted: true, ok: true, reason: '' };
+      break;
+    }
+    if (exited) {
+      // Даём игре дописать лог после выхода процесса
+      await sleep(500);
+      const after = readLatest() + '\n' + output;
+      const fm = after.match(VERIFY_FAIL_RE);
+      if (fm) result = { attempted: true, ok: false, reason: extendVerifyReason(after, fm[0]) };
+      else if (spawnError) result = { attempted: false, skipped: true, ok: false, reason: 'Не удалось запустить Java для проверки: ' + spawnError.message };
+      else if (VERIFY_OK_RE.test(after)) result = { attempted: true, ok: true, reason: '' };
+      else result = { attempted: true, ok: false, reason: extendVerifyReason(after, `Игра завершилась при запуске (код ${exitCode})`) };
+      break;
+    }
+  }
+  if (!result) result = { attempted: true, ok: false, reason: 'Игра не дошла до главного меню за отведённое время' };
+
+  // Закрываем проверочный процесс вместе с дочерними процессами
+  if (!exited) {
+    try { spawn('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true }); } catch {}
+    const until = Date.now() + 2500;
+    while (!exited && Date.now() < until) await sleep(150);
+    if (!exited) { try { proc.kill(); } catch {} }
+  }
+  stream.end();
+  state.verifying = false;
+  try { cleanupNativesDir(prepared.nativesDir); } catch {}
+  return { ...result, logFile, elapsedMs: Date.now() - startedAt };
+  } finally {
+    state.verifying = false;
+  }
+}
+
+module.exports = { launch, stopGame, getStatus, integrityCheck, prepareLaunch, rulesAllow, collectLibraries, verifyLaunchSilently };

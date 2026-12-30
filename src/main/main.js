@@ -25,6 +25,7 @@ const settings = require('./lib/settings');
 const mods = require('./lib/mods');
 const packs = require('./lib/packs');
 const catalog = require('./lib/catalog');
+const modpacks = require('./lib/modpacks');
 const helper = require('./lib/helper');
 const boost = require('./lib/boost');
 const ai = require('./lib/ai');
@@ -411,6 +412,16 @@ function registerIpc() {
   }));
 
   // ---------- Каталог Modrinth ----------
+  // ---------- Готовые сборки (модпаки Modrinth) ----------
+  ipcMain.handle('modpacks:search', wrap(async (args) => modpacks.search(args || {})));
+  ipcMain.handle('modpacks:versions', wrap(async (id) => modpacks.versionsList(String(id || ''))));
+  ipcMain.handle('modpacks:install', wrap(async (args) => {
+    const a = args && typeof args === 'object' ? args : {};
+    const res = await modpacks.install(a, { onProgress: (p) => send('modpacks:progress', p) });
+    send('versions:changed');
+    return res;
+  }));
+
   ipcMain.handle('catalog:search', wrap(async (args) => catalog.search(args || {})));
   ipcMain.handle('catalog:details', wrap(async (args) => catalog.itemDetails(args || {})));
   ipcMain.handle('catalog:versions', wrap(async (args) => {

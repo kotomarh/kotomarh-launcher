@@ -71,6 +71,12 @@ const state = {
   modsFilter: '',
   catalog: makeCatalogState(),
   catalogs: { shader: makeCatalogState(), resourcepack: makeCatalogState() },
+  modpacks: { query: '', sort: 'relevance', offset: 0, limit: 12, hits: [], total: 0, loaded: false, loading: false, seq: 0 },
+  packModal: {
+    open: false, hit: null, versions: [], versionsLoading: false, versionsError: '',
+    selectedVersionId: '', name: '', nameTouched: false, installing: false, taskId: '',
+    progress: null, installError: '', installedBuilds: [], reqSeq: 0,
+  },
   packs: {
     shader: { data: null, filter: '' },
     resourcepack: { data: null, filter: '' },
@@ -137,6 +143,7 @@ const state = {
 
 const PAGE_TITLES = {
   home: 'Главная',
+  modpacks: 'Сборки',
   mods: 'Моды',
   catalog: 'Каталог модов',
   shaders: 'Шейдеры',
@@ -193,6 +200,7 @@ function navigate(page) {
     }
   }
   if (page === 'settings' && !state.migration.attempted && !state.migration.loading) detectLaunchers();
+  if (page === 'modpacks' && !state.modpacks.loaded && !state.modpacks.loading) searchModpacks(true);
   if (page === 'catalog' && !state.catalog.loaded && !state.catalog.loading) searchCatalog(CATALOG_DEFS.mod, true);
   if (page === 'shaders') {
     loadPacks('shader');
@@ -2712,6 +2720,569 @@ function bindCatalog(def) {
   });
 }
 
+/* ---------- Сборки с Modrinth (готовые модпаки) ---------- */
+
+const MP_TYPE_ORDER = ['release', 'beta', 'alpha'];
+const MP_TYPE_LABELS = { release: 'Релизы', beta: 'Беты', alpha: 'Альфы' };
+
+function mpLoaderText(list) {
+  const arr = Array.isArray(list) ? list : [];
+  const out = arr.map((l) => {
+    const k = String(l || '').toLowerCase();
+    if (k === 'quilt') return 'Quilt';
+    if (k === 'vanilla') return 'Vanilla';
+    if (k === 'minecraft') return 'Minecraft';
+    return loaderName(k) || k;
+  }).filter(Boolean);
+  return out.length ? out.join(', ') : 'Vanilla';
+}
+
+function mpVersionsShort(list, max = 3) {
+  const arr = Array.isArray(list) ? list.filter(Boolean) : [];
+  if (!arr.length) return '';
+  return arr.length > max ? arr.slice(0, max).join(', ') + ` +${arr.length - max}` : arr.join(', ');
+}
+
+function mpTrimBuildName(s) {
+  let name = String(s || '')
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/g, '');
+  if (!name) name = 'Modpack';
+  if (name.length > 64) name = name.slice(0, 64).trim().replace(/[. ]+$/g, '');
+  if (!name) name = 'Modpack';
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(name.split('.')[0])) {
+    const suffix = ' Pack';
+    name = (name.slice(0, 64 - suffix.length).trim().replace(/[. ]+$/g, '') + suffix).trim();
+  }
+  return name;
+}
+
+function mpUniqueBuildName(base) {
+  const used = installedVersionIdsLower();
+  const root = mpTrimBuildName(base);
+  if (!used.has(root.toLowerCase())) return root;
+  for (let n = 2; n < 10000; n++) {
+    const suffix = ` (${n})`;
+    const cut = root.slice(0, Math.max(1, 64 - suffix.length)).trim().replace(/[. ]+$/g, '');
+    const cand = (cut + suffix).trim();
+    if (!used.has(cand.toLowerCase())) return cand;
+  }
+  return root;
+}
+
+function mpDefaultName(hit, version) {
+  const vn = (version && (version.versionNumber || version.versionName)) || '';
+  return mpUniqueBuildName(`${(hit && hit.title) || 'Сборка'} ${vn}`.trim());
+}
+
+function mpPickDefaultVersion(items) {
+  const list = Array.isArray(items) ? items : [];
+  return list.find((v) => v.supported && v.versionType === 'release')
+    || list.find((v) => v.supported)
+    || list[0]
+    || null;
+}
+
+function modpackCardHtml(h) {
+  const builds = Array.isArray(h.installedBuilds) ? h.installedBuilds : [];
+  const installed = builds.length > 0;
+  const iconHtml = h.iconUrl
+    ? `<img class="proj-icon" src="${esc(h.iconUrl)}" alt="" loading="lazy">`
+    : esc((h.title || '?').trim().charAt(0).toUpperCase());
+  const gv = mpVersionsShort(h.gameVersions, 2);
+  const sub = [h.author, installed ? `стоит ${builds[0].versionNumber || builds[0].id}` : ''].filter(Boolean).join(' · ');
+  const badges = [];
+  if (gv) badges.push(`<span class="mp-badge">MC ${esc(gv)}</span>`);
+  if (installed) badges.push(`<span class="mp-badge ok">${icon('check')}Установлена</span>`);
+  const btn = `<button class="btn btn-sm ${installed ? 'btn-installed' : 'btn-primary'}" type="button" data-open-modpack="${esc(h.projectId)}" title="${installed ? 'Открыть: выбрать другую версию или установить ещё раз' : 'Выбрать версию и установить сборку'}">${icon(installed ? 'check' : 'download')}<span>${installed ? 'Установлена' : 'Скачать'}</span></button>`;
+  return `<div class="card proj mp-card" data-project="${esc(h.projectId)}">
+    <div class="proj-top">
+      <button class="proj-icon-wrap" type="button" data-open-modpack="${esc(h.projectId)}" title="Открыть сборку: версии и установка">${iconHtml}</button>
+      <div class="proj-title-wrap">
+        <div class="proj-title" data-open-modpack="${esc(h.projectId)}" title="${esc(h.title)} — открыть">${esc(h.title)}</div>
+        <div class="proj-author">${esc(sub)}</div>
+      </div>
+    </div>
+    <p class="proj-desc" data-orig="${esc(h.description || '')}">${esc(h.description || '')}</p>
+    <div class="mp-card-badges">${badges.join('')}</div>
+    <div class="proj-foot">
+      <span class="proj-dl" title="Скачиваний: ${fmtNum(h.downloads)}">↓ ${fmtDownloads(h.downloads)}</span>
+      ${btn}
+    </div>
+  </div>`;
+}
+
+function renderModpacks() {
+  const c = state.modpacks;
+  const grid = $('#modpacksGrid');
+  const more = $('#btnModpacksMore');
+  const summary = $('#modpacksSummary');
+  if (!grid || !more) return;
+  const q = c.query.trim();
+  const text = q
+    ? `Найдено ${fmtNum(c.total)} сборок по запросу «${q}»`
+    : `Популярные сборки для Minecraft · всего ${fmtNum(c.total)}`;
+  if (summary) summary.textContent = c.error ? `Не удалось загрузить каталог: ${c.error}` : text;
+  if (!c.hits.length) {
+    if (c.loading) {
+      grid.innerHTML = `<div class="mp-loading"><span class="spinner"></span><span>Загружаю сборки с Modrinth…</span></div>`;
+    } else if (c.error) {
+      grid.innerHTML = `<div class="mp-empty">${icon('alert')}<b>Не удалось загрузить сборки</b><span>${esc(c.error)}<br>Проверьте подключение к интернету и попробуйте ещё раз.</span></div>`;
+    } else {
+      grid.innerHTML = `<div class="mp-empty">${icon('layers')}<b>Ничего не найдено</b><span>Попробуйте изменить запрос или сортировку.</span></div>`;
+    }
+    more.classList.add('hidden');
+    return;
+  }
+  grid.innerHTML = c.hits.map(modpackCardHtml).join('');
+  translateCatalogCards(grid);
+  more.classList.toggle('hidden', c.hits.length >= c.total);
+  more.disabled = false;
+}
+
+async function searchModpacks(reset, opts = {}) {
+  const c = state.modpacks;
+  if (c.loading && !reset) return;
+  const grid = $('#modpacksGrid');
+  const more = $('#btnModpacksMore');
+  if (reset) {
+    c.offset = 0;
+    c.hits = [];
+    c.error = '';
+    if (!opts.silent && grid) {
+      grid.innerHTML = `<div class="mp-loading"><span class="spinner"></span><span>Загружаю сборки с Modrinth…</span></div>`;
+      if (more) more.classList.add('hidden');
+    }
+  } else if (more) {
+    more.disabled = true;
+  }
+  c.loading = true;
+  const seq = ++c.seq;
+  try {
+    const res = await api.modpacks.search({ query: c.query, sort: c.sort, offset: reset ? 0 : c.offset, limit: c.limit });
+    if (seq !== c.seq) return;
+    const hits = Array.isArray(res && res.hits) ? res.hits : [];
+    c.total = Number(res && res.total) || 0;
+    c.hits = reset ? hits : c.hits.concat(hits);
+    c.offset = c.hits.length;
+    c.loaded = true;
+    c.error = '';
+    renderModpacks();
+  } catch (e) {
+    if (seq !== c.seq) return;
+    c.error = (e && e.message) || String(e);
+    if (!opts.silent) {
+      if (!c.hits.length) renderModpacks();
+      else if ($('#modpacksSummary')) $('#modpacksSummary').textContent = `Не удалось загрузить каталог: ${c.error}`;
+    }
+  } finally {
+    if (seq === c.seq) c.loading = false;
+  }
+}
+
+const scheduleModpacksRefresh = debounce(async () => {
+  const c = state.modpacks;
+  if (state.page !== 'modpacks' || !c.loaded || c.loading || c.installing) return;
+  await searchModpacks(true, { silent: true });
+}, 700);
+
+function mpSelectedVersion() {
+  const pm = state.packModal;
+  return (pm.versions || []).find((v) => v.versionId === pm.selectedVersionId) || null;
+}
+
+function updateModpackProgressUi() {
+  const pm = state.packModal;
+  const box = $('#mpProgress');
+  if (!box) return;
+  const p = pm.progress;
+  box.classList.toggle('hidden', !p);
+  if (!p) return;
+  const text = $('#mpProgressText');
+  const pct = $('#mpProgressPercent');
+  const fill = $('#mpProgressFill');
+  const sub = $('#mpProgressSub');
+  const percent = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  if (text) text.textContent = p.message || 'Установка…';
+  if (pct) pct.textContent = Math.round(percent) + '%';
+  if (fill) fill.style.width = percent.toFixed(1) + '%';
+  if (sub) {
+    const parts = [];
+    if (p.done != null && p.total != null && Number(p.total) > 0) parts.push(`${p.done} из ${p.total}`);
+    if (p.bytesTotal != null && Number(p.bytesTotal) > 0) parts.push(`${fmtBytes(p.bytesDone || 0)} из ${fmtBytes(p.bytesTotal)}`);
+    sub.textContent = parts.join(' · ');
+  }
+}
+
+function updateModpackNameUi() {
+  const pm = state.packModal;
+  const input = $('#mpNameInput');
+  const msg = $('#mpNameMsg');
+  const btn = $('#mpInstallBtn');
+  const sel = mpSelectedVersion();
+  const err = pm.installing ? '' : buildNameError(pm.name);
+  if (msg) {
+    msg.textContent = err || 'Название папки новой сборки в .versions. Можно изменить.';
+    msg.classList.toggle('error', !!err);
+  }
+  if (btn) {
+    const blocked = !!err || !sel || !sel.supported;
+    btn.disabled = pm.installing || blocked;
+  }
+  if (input && input.value !== pm.name && document.activeElement !== input) input.value = pm.name;
+}
+
+function mpVersionsBoxHtml(pm, hit) {
+  if (pm.versionsLoading) {
+    return `<div class="mp-box"><p class="mp-box-title">Версия сборки</p><div class="mp-state"><span class="spinner"></span><span>Загружаю версии с Modrinth…</span></div></div>`;
+  }
+  if (pm.versionsError) {
+    return `<div class="mp-box"><p class="mp-box-title">Версия сборки</p>
+      <div class="version-error">${esc(pm.versionsError)}</div>
+      <div class="mp-actions" style="margin-top:10px"><button class="btn btn-ghost btn-sm" type="button" data-mp-retry="1">${icon('refresh')}Повторить</button></div>
+    </div>`;
+  }
+  if (!pm.versions.length) {
+    return `<div class="mp-box"><p class="mp-box-title">Версия сборки</p><div class="mp-select-state">У этой сборки на Modrinth пока нет версий с файлом .mrpack.</div></div>`;
+  }
+  const sel = mpSelectedVersion();
+  const groups = MP_TYPE_ORDER.map((type) => {
+    const list = pm.versions.filter((v) => (v.versionType || 'release') === type);
+    if (!list.length) return '';
+    return `<optgroup label="${esc(MP_TYPE_LABELS[type])}">${list.map((v) => {
+      const title = [v.versionNumber || 'без номера', v.gameVersions && v.gameVersions.length ? 'MC ' + mpVersionsShort(v.gameVersions, 2) : '', mpLoaderText(v.loaders), v.supported ? '' : 'не поддерживается'].filter(Boolean).join(' · ');
+      return `<option value="${esc(v.versionId)}"${v.versionId === pm.selectedVersionId ? ' selected' : ''}${v.supported ? '' : ' disabled'}>${esc(title)}</option>`;
+    }).join('')}</optgroup>`;
+  }).join('');
+  let metaHtml = '';
+  let warnHtml = '';
+  if (sel) {
+    const chips = [];
+    chips.push(`<span class="chip ok">${esc({ release: 'Релиз', beta: 'Бета', alpha: 'Альфа' }[sel.versionType] || sel.versionType || 'Релиз')}</span>`);
+    if (sel.gameVersions && sel.gameVersions.length) chips.push(`<span class="chip">Minecraft ${esc(mpVersionsShort(sel.gameVersions, 4))}</span>`);
+    chips.push(`<span class="chip">Ядро: ${esc(mpLoaderText(sel.loaders))}</span>`);
+    if (sel.fileSize) chips.push(`<span class="chip">Архив ${esc(fmtBytes(sel.fileSize))}</span>`);
+    const d = fmtDateRu(sel.datePublished);
+    if (d) chips.push(`<span class="chip">${esc(d)}</span>`);
+    metaHtml = `<div class="mp-version-meta">${chips.join('')}</div>`;
+    if (!sel.supported) {
+      warnHtml = `<div class="mp-version-warn">${esc(sel.unsupportedReason || 'Эта версия использует ядро, которое лаунчер пока не устанавливает. Выберите другую версию.')}</div>`;
+    }
+  }
+  return `<div class="mp-box">
+    <p class="mp-box-title">Версия сборки <small>всего ${pm.versions.length} · по умолчанию выбрана свежая релизная</small></p>
+    <select class="select mp-version-select" id="mpVersionSelect" title="Версия сборки"${pm.installing ? ' disabled' : ''}>${groups}</select>
+    ${metaHtml}
+    ${warnHtml}
+  </div>`;
+}
+
+function mpInstalledBoxHtml(pm, hit) {
+  const builds = Array.isArray(hit.installedBuilds) ? hit.installedBuilds : [];
+  if (!builds.length) return '';
+  const cur = currentVersionId();
+  const rows = builds.map((b) => {
+    const active = cur && b.id === cur;
+    const ver = b.versionNumber ? ` · версия ${b.versionNumber}` : '';
+    return `<div class="mp-installed-row">
+      <span><b>${esc(b.id)}</b>${esc(ver)}</span>
+      ${active ? '<span class="chip ok">активна</span>' : `<button class="btn btn-ghost btn-sm" type="button" data-mp-select-build="${esc(b.id)}"${pm.installing ? ' disabled' : ''}>Выбрать</button>`}
+    </div>`;
+  }).join('');
+  return `<div class="mp-box">
+    <p class="mp-box-title">Уже установлено <small>${builds.length} ${builds.length === 1 ? 'сборка' : builds.length < 5 ? 'сборки' : 'сборок'} из этой коллекции</small></p>
+    ${rows}
+  </div>`;
+}
+
+function renderModpackModal() {
+  const pm = state.packModal;
+  const body = $('#modpackModalBody');
+  if (!body) return;
+  const hit = pm.hit;
+  if (!hit) { body.innerHTML = ''; return; }
+  const card = body.closest('.modpack-card');
+  const keepScroll = card ? card.scrollTop : 0;
+  const iconHtml = hit.iconUrl
+    ? `<img class="details-icon" src="${esc(hit.iconUrl)}" alt="" loading="lazy">`
+    : esc((hit.title || '?').trim().charAt(0).toUpperCase());
+  const chips = [`<span class="chip ok">Сборка Modrinth</span>`];
+  if (Number(hit.downloads) > 0) chips.push(`<span class="chip" title="Скачиваний">↓ ${fmtNum(hit.downloads)}</span>`);
+  if (Array.isArray(hit.categories) && hit.categories.length) {
+    hit.categories.slice(0, 4).forEach((c) => chips.push(`<span class="chip">${esc(c)}</span>`));
+  }
+  const sel = mpSelectedVersion();
+  const nameErr = pm.installing ? '' : buildNameError(pm.name);
+  const blocked = pm.installing || !sel || !sel.supported || !!nameErr;
+  const p = pm.progress;
+  let installBtn;
+  if (pm.installing) {
+    installBtn = `<button class="btn btn-primary" id="mpInstallBtn" type="button" disabled><span class="spinner dark"></span><span>Устанавливаю…</span></button>`;
+  } else {
+    installBtn = `<button class="btn btn-primary" id="mpInstallBtn" type="button" data-mp-install="1"${blocked ? ' disabled' : ''}>${icon('download')}<span>${hit.installedBuilds && hit.installedBuilds.length ? 'Установить ещё раз' : 'Скачать и установить'}</span></button>`;
+  }
+  body.innerHTML = `
+    <div class="details-head">
+      <div class="details-icon-wrap">${iconHtml}</div>
+      <div class="details-head-info">
+        <h2 id="modpackTitle">${esc(hit.title || 'Сборка')}</h2>
+        ${hit.author ? `<div class="details-sub">${esc(hit.author)}</div>` : ''}
+        <div class="details-chips">${chips.join('')}</div>
+      </div>
+    </div>
+    ${hit.description ? `<p class="mp-desc">${esc(hit.description)}</p>` : ''}
+    ${mpInstalledBoxHtml(pm, hit)}
+    ${mpVersionsBoxHtml(pm, hit)}
+    <div class="mp-box">
+      <label class="mp-name-label" for="mpNameInput"><span>Название новой сборки</span><small>до 64 символов</small></label>
+      <input class="input mp-name-input" id="mpNameInput" type="text" maxlength="64" value="${esc(pm.name)}" autocomplete="off" spellcheck="false"${pm.installing ? ' disabled' : ''}>
+      <div class="mp-name-hint${nameErr ? ' error' : ''}" id="mpNameMsg">${esc(nameErr || 'Название папки новой сборки в .versions. Можно изменить.')}</div>
+    </div>
+    <div class="version-progress mp-progress${p ? '' : ' hidden'}" id="mpProgress">
+      <div class="version-progress-head"><span class="spinner"></span><span id="mpProgressText">${esc((p && p.message) || 'Подготовка…')}</span><b id="mpProgressPercent">${Math.round(Number(p && p.percent) || 0)}%</b></div>
+      <div class="version-progress-bar"><div class="version-progress-fill" id="mpProgressFill" style="width:${Math.max(0, Math.min(100, Number(p && p.percent) || 0))}%"></div></div>
+      <div class="version-progress-sub" id="mpProgressSub"></div>
+    </div>
+    <div class="version-error mp-error${pm.installError ? '' : ' hidden'}" id="mpInstallError">${esc(pm.installError || '')}</div>
+    <div class="mp-actions">
+      <span class="mp-note">${pm.installing ? 'Не закрывайте лаунчер: сборка скачивается в новую отдельную папку, текущая сборка не изменится.' : 'Лаунчер сам скачает нужный Minecraft, ядро, моды, конфиги и ресурсы в новую сборку. После установки она станет активной.'}</span>
+      <button class="btn btn-ghost" id="mpCancelBtn" type="button"${pm.installing ? ' disabled' : ''}>${pm.installing ? 'Идёт установка…' : 'Отмена'}</button>
+      ${installBtn}
+    </div>
+  `;
+  updateModpackProgressUi();
+  if (card) card.scrollTop = keepScroll;
+}
+
+function closeModpackModal(force) {
+  const pm = state.packModal;
+  if (pm.installing && !force) {
+    toast('Идёт установка сборки — дождитесь окончания', 'info', 2600);
+    return;
+  }
+  pm.open = false;
+  pm.reqSeq++;
+  pm.installing = false;
+  pm.progress = null;
+  const m = $('#modpackModal');
+  if (m) m.classList.add('hidden');
+}
+
+async function loadModpackVersions() {
+  const pm = state.packModal;
+  const hit = pm.hit;
+  if (!hit) return;
+  const req = ++pm.reqSeq;
+  pm.versions = [];
+  pm.selectedVersionId = '';
+  pm.versionsError = '';
+  pm.versionsLoading = true;
+  renderModpackModal();
+  try {
+    const res = await api.modpacks.versions(hit.projectId);
+    if (req !== pm.reqSeq || !pm.open || pm.hit !== hit) return;
+    pm.versions = Array.isArray(res && res.items) ? res.items : [];
+    pm.versionsLoading = false;
+    const sel = mpPickDefaultVersion(pm.versions);
+    pm.selectedVersionId = sel ? sel.versionId : '';
+    if (!pm.nameTouched) pm.name = sel ? mpDefaultName(hit, sel) : mpUniqueBuildName((hit.title || 'Сборка'));
+    renderModpackModal();
+  } catch (e) {
+    if (req !== pm.reqSeq || !pm.open || pm.hit !== hit) return;
+    pm.versionsLoading = false;
+    pm.versionsError = (e && e.message) || String(e);
+    renderModpackModal();
+  }
+}
+
+function openModpackModal(projectId) {
+  const hit = state.modpacks.hits.find((h) => h.projectId === projectId);
+  if (!hit) return;
+  if (state.packModal.installing) {
+    toast('Идёт установка сборки — дождитесь окончания', 'info', 2600);
+    return;
+  }
+  try { closeProfilePopover(); } catch {}
+  const pm = state.packModal;
+  pm.open = true;
+  pm.hit = hit;
+  pm.versions = [];
+  pm.versionsLoading = true;
+  pm.versionsError = '';
+  pm.selectedVersionId = '';
+  pm.name = mpUniqueBuildName(hit.title || 'Сборка');
+  pm.nameTouched = false;
+  pm.installError = '';
+  pm.progress = null;
+  pm.taskId = '';
+  hit.installedBuilds = Array.isArray(hit.installedBuilds) ? hit.installedBuilds : [];
+  const modal = $('#modpackModal');
+  if (modal) modal.classList.remove('hidden');
+  renderModpackModal();
+  const card = document.querySelector('#modpackModal .modpack-card');
+  if (card) card.scrollTop = 0;
+  loadModpackVersions();
+}
+
+async function installModpackFromModal() {
+  const pm = state.packModal;
+  const hit = pm.hit;
+  if (!hit || pm.installing) return;
+  const sel = mpSelectedVersion();
+  if (!sel) { toast('Выберите версию сборки', 'warn', 3000); return; }
+  if (!sel.supported) { toast(sel.unsupportedReason || 'Эта версия использует неподдерживаемое ядро', 'warn', 4500); return; }
+  const name = String(pm.name || '').trim();
+  const err = buildNameError(name);
+  if (err) { toast(err, 'warn', 4000); updateModpackNameUi(); return; }
+  pm.installing = true;
+  pm.taskId = 'modpack-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  pm.progress = { taskId: pm.taskId, phase: 'prepare', message: 'Готовлю установку сборки…', percent: 1 };
+  pm.installError = '';
+  renderModpackModal();
+  try {
+    const res = await api.modpacks.install({
+      projectId: hit.projectId,
+      slug: hit.slug,
+      title: hit.title,
+      versionId: sel.versionId,
+      versionNumber: sel.versionNumber,
+      mcVersion: (sel.gameVersions && sel.gameVersions[0]) || '',
+      loader: (sel.loaders && sel.loaders[0]) || '',
+      loaderVersion: '',
+      name,
+      taskId: pm.taskId,
+    });
+    pm.installing = false;
+    pm.progress = null;
+    pm.open = false;
+    pm.reqSeq++;
+    const modal = $('#modpackModal');
+    if (modal) modal.classList.add('hidden');
+    const build = (res && res.buildName) || name;
+    const buildItem = {
+      id: build, versionId: sel.versionId, versionNumber: sel.versionNumber || '', versionType: sel.versionType || '',
+      title: hit.title || '', installedAt: new Date().toISOString(),
+    };
+    hit.installedBuilds = [buildItem].concat((hit.installedBuilds || []).filter((b) => b.id !== build));
+    hit.installed = buildItem.versionNumber || build;
+    toast(`Сборка «${hit.title}» установлена: ${build}. Делаю её активной…`, 'success', 5000);
+    try { await refreshInfo(); } catch {}
+    try { await selectVersion((res && res.id) || build); } catch (e) { toast('Сборка установлена, но не удалось выбрать её активной: ' + ((e && e.message) || e), 'warn', 7000); }
+    if (state.modpacks.loaded) {
+      renderModpacks();
+      scheduleModpacksRefresh();
+    }
+    try { await loadMods(); scheduleBoostRefresh(); } catch {}
+  } catch (e) {
+    pm.installing = false;
+    pm.progress = null;
+    pm.installError = 'Не удалось установить сборку: ' + ((e && e.message) || String(e));
+    renderModpackModal();
+    toast(pm.installError, 'error', 8500);
+  }
+}
+
+function handleModpackProgress(p) {
+  if (!p) return;
+  const pm = state.packModal;
+  if (!pm.installing) return;
+  if (String(p.taskId || '') !== String(pm.taskId || '')) return;
+  pm.progress = p;
+  updateModpackProgressUi();
+}
+
+async function selectModpackBuild(id) {
+  const pm = state.packModal;
+  if (!id || pm.installing) return;
+  try {
+    await selectVersion(id);
+    const hit = pm.hit;
+    if (hit) {
+      hit.installedBuilds.forEach((b) => { if (b.id === id) hit.installed = b.versionNumber || b.id; });
+      /* активная сборка могла быть установлена из другого окна — обновим её состав после выбора */
+      renderModpackModal();
+    }
+  } catch (e) {
+    toast('Не удалось выбрать сборку: ' + ((e && e.message) || e), 'error', 6500);
+  }
+}
+
+function bindModpacks() {
+  const q = $('#modpacksQuery');
+  const sort = $('#modpacksSort');
+  const btnSearch = $('#btnModpacksSearch');
+  const more = $('#btnModpacksMore');
+  const grid = $('#modpacksGrid');
+  const modal = $('#modpackModal');
+  const c = () => state.modpacks;
+  const doSearch = () => {
+    if (q) c().query = q.value.trim();
+    if (sort) c().sort = sort.value;
+    searchModpacks(true);
+  };
+  const live = debounce(() => {
+    if (!q) return;
+    const v = q.value.trim();
+    if (v !== c().query) {
+      c().query = v;
+      searchModpacks(true);
+    }
+  }, 550);
+  on(q, 'input', live);
+  on(q, 'keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); live.cancel(); doSearch(); }
+  });
+  on(btnSearch, 'click', () => { live.cancel(); doSearch(); });
+  on(sort, 'change', () => { if (q) c().query = q.value.trim(); c().sort = sort.value; searchModpacks(true); });
+  on(more, 'click', () => searchModpacks(false));
+  on(grid, 'click', (e) => {
+    const card = e.target.closest('.proj[data-project]');
+    if (!card) return;
+    const pid = card.dataset.project;
+    if (!pid) return;
+    const hit = c().hits.find((h) => h.projectId === pid);
+    if (!hit) return;
+    openModpackModal(pid);
+  });
+  on('#modpackModalClose', 'click', () => closeModpackModal());
+  on(modal, 'click', (e) => {
+    if (e.target === modal) closeModpackModal();
+  });
+  const body = $('#modpackModalBody');
+  on(body, 'click', (e) => {
+    const pm = state.packModal;
+    if (e.target.closest('[data-mp-retry]')) { loadModpackVersions(); return; }
+    if (e.target.closest('#mpCancelBtn')) { closeModpackModal(); return; }
+    if (e.target.closest('[data-mp-install]') || e.target.closest('#mpInstallBtn')) { installModpackFromModal(); return; }
+    const pick = e.target.closest('[data-mp-select-build]');
+    if (pick) { selectModpackBuild(pick.dataset.mpSelectBuild); return; }
+    if (pm.installing) return;
+  });
+  on(body, 'change', (e) => {
+    const pm = state.packModal;
+    if (pm.installing) return;
+    if (e.target && e.target.id === 'mpVersionSelect') {
+      pm.selectedVersionId = e.target.value || '';
+      if (!pm.nameTouched) {
+        const sel = mpSelectedVersion();
+        pm.name = sel ? mpDefaultName(pm.hit, sel) : mpUniqueBuildName((pm.hit && pm.hit.title) || 'Сборка');
+      }
+      renderModpackModal();
+    }
+  });
+  on(body, 'input', (e) => {
+    const pm = state.packModal;
+    if (pm.installing) return;
+    if (e.target && e.target.id === 'mpNameInput') {
+      pm.name = e.target.value;
+      pm.nameTouched = true;
+      updateModpackNameUi();
+    }
+  });
+}
+
 /* ---------- Установленные шейдеры и ресурс-паки ---------- */
 
 const PACK_META = {
@@ -3096,10 +3667,18 @@ function compHtml(item) {
     cls = 'update';
     right = `<div class="comp-ver" title="Установлено: ${esc(item.installed.version || '')}">→ ${esc(item.latest?.version || '')}</div>`;
     badge = '<span class="badge warn">Обновить</span>';
+  } else if (item.installed && item.state === 'repair') {
+    cls = 'update';
+    right = `<div class="comp-ver" title="Установлено: ${esc(item.installed.version || '')}">${esc(item.installed.version || '')} → ${esc(item.latest?.version || '')}</div>`;
+    badge = `<span class="badge warn" title="${esc(item.installed.brokenReason || '')}">Заменить</span>`;
+  } else if (item.installed && item.state === 'broken') {
+    cls = 'error';
+    right = `<div class="comp-ver" title="${esc(item.installed.brokenReason || '')}">${esc(item.installed.version || '')}</div>`;
+    badge = `<span class="badge err" title="${esc(item.installed.brokenReason || '')}">Не подходит</span>`;
   } else if (item.installed) {
     cls = 'ok';
     right = `<div class="comp-ver" title="${esc(item.installed.fileName || '')}">${esc(item.installed.version || '')}</div>`;
-    badge = '<span class="badge ok">Установлен</span>';
+    badge = item.isOwn ? '<span class="badge ok">Установлен</span>' : '<span class="badge ok" title="Версия не обновляется автоматически">Установлен · закреплён</span>';
   } else if (!item.available || item.state === 'unavailable') {
     cls = 'error';
     const noVer = /^У мода нет версии/.test(reason);
@@ -3139,7 +3718,7 @@ function setBoostButtons() {
     applyBtn.innerHTML = `<span class="spinner dark"></span><span>Настраиваю…</span>`;
   } else {
     applyBtn.disabled = false;
-    const label = st && st.enabled ? 'Проверить и обновить' : 'Включить многопоток';
+    const label = st && st.enabled ? 'Проверить и дополнить' : 'Включить многопоток';
     applyBtn.innerHTML = `${icon('zap', 'ic fill')}<span id="btnBoostApplyText">${esc(label)}</span>`;
   }
   const roll = $('#btnBoostRollback');
@@ -3241,6 +3820,17 @@ function handleBoostProgress(p) {
   } else if (p.stage === 'config') {
     $('#boostProgressTitle').textContent = p.text || 'Установка Kotomarh Multithread…';
     setPct(p.percent);
+  } else if (p.stage === 'verify') {
+    $('#boostProgressTitle').textContent = p.text || 'Тихая проверка запуска игры…';
+    setPct(p.percent);
+    let row = bpRows.get('verify');
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'bp-row';
+      listEl.appendChild(row);
+      bpRows.set('verify', row);
+    }
+    row.innerHTML = `<span class="spinner"></span><span>${esc(p.text || 'Проверка запуска…')}</span>`;
   } else if (p.stage === 'done') {
     setPct(100);
   } else if (p.stage === 'item') {
@@ -3272,20 +3862,37 @@ async function applyBoost() {
   $('#boostProgressList').innerHTML = '';
   try {
     const r = await api.boost.apply();
-    const parts = [];
-    if (r.agent && r.agent.ok) parts.push(r.agent.updated ? 'мод многопотока обновлён' : 'мод многопотока включён');
-    if (r.added.length) parts.push(`установлено ${r.added.length}`);
-    if (r.updated.length) parts.push(`обновлено ${r.updated.length}`);
-    if (r.skipped.length) parts.push(`уже были ${r.skipped.length}`);
-    if (r.unavailable && r.unavailable.length) parts.push(`недоступно ${r.unavailable.length}`);
-    if (r.errors.length) parts.push(`ошибок ${r.errors.length}`);
-    $('#boostProgressTitle').textContent = `Готово: ${parts.join(', ') || 'без изменений'}`;
     $('#boostProgressFill').style.width = '100%';
     $('#boostProgressPercent').textContent = '100%';
-    if (r.errors.length) toast(`Многопоток настроен, но не всё гладко:\n${r.errors.join('\n')}`, 'warn', 8000);
-    else if (r.unavailable && r.unavailable.length) toast(`Многопоток включён: Kotomarh Multithread · ${r.threads} потоков. Недоступно для этой сборки: ${r.unavailable.length} — пропущено.`, 'success', 5200);
-    else if ((r.agent && (r.agent.added || r.agent.updated)) || r.added.length || r.updated.length) toast(`Многопоток включён: Kotomarh Multithread · ${r.threads} потоков`, 'success', 4600);
-    else toast(`Всё уже установлено — Kotomarh Multithread на ${r.threads} потоков`, 'success', 3600);
+    if (r && r.ok === false) {
+      $('#boostProgressTitle').textContent = r.rolledBack
+        ? 'Игра не запустилась — изменения откачены'
+        : 'Игра не запустилась с новыми модами';
+      const why = (r.verify && r.verify.reason) || 'проверка запуска не пройдена';
+      if (r.rolledBack) {
+        toast(`Тихая проверка запуска не прошла — изменения откачены, сборка осталась как была.\n${why}`, 'error', 10000);
+      } else {
+        toast(`Тихая проверка запуска не прошла, но откатить автоматически не удалось.\n${why}`, 'error', 10000);
+      }
+    } else {
+      const parts = [];
+      if (r.agent && r.agent.ok) parts.push(r.agent.updated ? 'мод многопотока обновлён' : 'мод многопотока включён');
+      if (r.added.length) parts.push(`установлено ${r.added.length}`);
+      if (r.updated.length) parts.push(`заменено ${r.updated.length}`);
+      if (r.skipped.length) parts.push(`оставлено без изменений ${r.skipped.length}`);
+      if (r.unavailable && r.unavailable.length) parts.push(`недоступно ${r.unavailable.length}`);
+      if (r.errors.length) parts.push(`ошибок ${r.errors.length}`);
+      if (r.verify && r.verify.attempted && r.verify.ok) parts.push('проверка запуска пройдена');
+      if (r.verify && r.verify.skipped) parts.push('проверка запуска пропущена');
+      $('#boostProgressTitle').textContent = `Готово: ${parts.join(', ') || 'без изменений'}`;
+      if (r.errors.length) toast(`Многопоток настроен, но не всё гладко:\n${r.errors.join('\n')}`, 'warn', 8000);
+      else if (r.unavailable && r.unavailable.length) toast(`Многопоток включён: Kotomarh Multithread · ${r.threads} потоков. Недоступно для этой сборки: ${r.unavailable.length} — пропущено.`, 'success', 5200);
+      else if ((r.agent && (r.agent.added || r.agent.updated)) || r.added.length || r.updated.length) toast(`Многопоток включён: Kotomarh Multithread · ${r.threads} потоков`, 'success', 4600);
+      else toast(`Всё уже установлено — Kotomarh Multithread на ${r.threads} потоков`, 'success', 3600);
+      if (r.verify && r.verify.attempted && r.verify.ok === false && r.errors && r.errors.length) {
+        // ошибки уже показаны в тосте выше
+      }
+    }
   } catch (e) {
     $('#boostProgressTitle').textContent = 'Не удалось настроить многопоток';
     toast(e.message, 'error', 8000);
@@ -4861,6 +5468,8 @@ function bindGlobal() {
     if (rm && !rm.classList.contains('hidden')) { closeRenameModal(false); return; }
     const vmenu = $('#versionMenu');
     if (vmenu && !vmenu.classList.contains('hidden')) { closeVersionMenu(); return; }
+    const mpm = $('#modpackModal');
+    if (mpm && !mpm.classList.contains('hidden')) { closeModpackModal(); return; }
     const vm = $('#versionModal');
     if (vm && !vm.classList.contains('hidden')) { closeVersionModal(); return; }
     const modal = $('#detailsModal');
@@ -5728,6 +6337,7 @@ function bindAppEvents() {
   });
   api.on('boost:progress', handleBoostProgress);
   api.on('versions:progress', handleVersionProgress);
+  api.on('modpacks:progress', handleModpackProgress);
   api.on('migration:progress', (p) => {
     const st = state.migration;
     if (!st.transferring) return;
@@ -5748,6 +6358,7 @@ function bindAppEvents() {
   api.on('perf:state', onPerfState);
   api.on('perf:saved', onPerfSaved);
   api.on('versions:changed', scheduleVersionsRefresh);
+  api.on('versions:changed', scheduleModpacksRefresh);
   window.addEventListener('focus', scheduleVersionsRefresh);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
@@ -8646,6 +9257,7 @@ function bindSkins() {
 async function init() {
   bindGlobal();
   bindMods();
+  bindModpacks();
   bindCatalog(CATALOG_DEFS.mod);
   bindCatalog(CATALOG_DEFS.shader);
   bindCatalog(CATALOG_DEFS.resourcepack);

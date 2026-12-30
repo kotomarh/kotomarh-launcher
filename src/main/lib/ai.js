@@ -15,7 +15,7 @@ const { readJson, writeJson, ensureDir, nowStamp, hashBuffer, formatBytes } = re
 const AI_BACKUP_KEEP = 5;
 const PACK_BACKUP_MAX = 64 * 1024 * 1024;
 // Версия инструкции для ИИ: при изменении старые сессии перезапускаются с новой инструкцией
-const PREAMBLE_VERSION = 3;
+const PREAMBLE_VERSION = 4;
 
 let history = null;
 let aiState = null;
@@ -348,6 +348,7 @@ function buildPreamble() {
   return `[Kotomarh Launcher · встроенный ИИ-помощник]
 Ты — ИИ-помощник внутри лаунчера Minecraft. Текущая рабочая папка — папка сборки ${buildLabel}:
 - mods/ — моды (.jar; выключенные — .jar.disabled)
+- kotomarh/ — наш мод Kotomarh Multithread (Java-агент: kotomarh-multithread.jar и multithread.json). Это НЕ обычный мод: лаунчер сам подключает его через -javaagent, в mods/ его класть нельзя.
 - config/ — конфиги модов (включая config/iris.properties — настройки шейдеров Iris: enableShaders, shaderPack)
 - shaderpacks/ — шейдер-паки (.zip; выключенные — .zip.disabled)
 - resourcepacks/ — ресурс-паки (.zip; выключенные — .zip.disabled)
@@ -379,6 +380,16 @@ function buildPreamble() {
 - install shader сам ставит Iris, если его нет, и в строке «Дальше:» возвращает готовую команду activate с именем файла. install resourcepack тоже возвращает имя файла.
 - После установки обязательно включи установленное: activate shader "<файл>" или activate resourcepack "<файл>".
 - Если помощник не отвечает (лаунчер закрыт) — можно вручную: скачай .zip с Modrinth в shaderpacks/ или resourcepacks/, а для активации пропиши shaderPack=<имя файла> и enableShaders=true в config/iris.properties (шейдеры) или добавь "file/<имя файла>" в JSON-массив строки resourcePacks в options.txt (ресурс-паки; имя кодируй как URL: пробел → %20, + → %2B).
+
+Наш мод Kotomarh Multithread (многопоточность JVM и строка в F3):
+- Это Java-агент в папке kotomarh/, а НЕ мод в mods/. Не ищи его на Modrinth и не копируй его jar в mods/. Если в mods/ лежит старый kotomarh-multithread*.jar — он там не нужен (работает только агент из kotomarh/), такой файл можно удалить, но сам агент в kotomarh/ не трогай.
+- Для установки/включения/проверки используй готовые команды помощника:
+  ${helperCmd} multithread status
+  ${helperCmd} multithread install [--threads N]   (кладёт jar и multithread.json без BOM, включает агент)
+  ${helperCmd} multithread enable
+  ${helperCmd} multithread disable
+- Если просят «скачать/включить наш мод», «Kotomarh Multithread», «многопоточность» — вызывай multithread install (или enable) и проверь выводом multithread status. После этого скажи перезапустить игру: строка «Kotomarh Multithread» в F3 появляется только при следующем запуске.
+- Если правишь kotomarh/multithread.json вручную — сохраняй его в UTF-8 БЕЗ BOM (в PowerShell не используй Set-Content -Encoding UTF8 на старых версиях: там появляется BOM), с полями enabled:true, threads, version и jar:"kotomarh-multithread.jar". Файл с BOM лаунчер теперь читает, но лучше писать без него.
 
 Как подбирать:
 - «Шейдеры, которые не шибко жрут / для слабого ПК / больше FPS» → ищи шейдеры с категориями low или potato (--category low,potato; при необходимости medium), сортировка downloads; выбирай 1–2 самых популярных и скажи, что они лёгкие. Категории high/realistic/path-tracing для слабого ПК не бери.

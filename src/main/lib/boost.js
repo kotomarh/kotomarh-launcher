@@ -67,6 +67,25 @@ function optLoaderSupported(loader) {
   return l.includes('fabric') || l.includes('forge');
 }
 
+function normalizeLoaderKey(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (s.includes('neoforge')) return 'neoforge';
+  if (s.includes('fabric')) return 'fabric';
+  if (s.includes('forge')) return 'forge';
+  return '';
+}
+
+function instanceContext(info) {
+  return {
+    mc: info && info.mcVersion && info.mcVersion !== '?' ? String(info.mcVersion) : '',
+    loader: normalizeLoaderKey(info && info.loader),
+  };
+}
+
+function loaderLabel(key) {
+  return key === 'neoforge' ? 'NeoForge' : key === 'fabric' ? 'Fabric' : key === 'forge' ? 'Forge' : 'Vanilla';
+}
+
 async function resolveLatestFor(rec, info) {
   if (!optLoaderSupported(info.loader)) {
     const mc = info.mcVersion && info.mcVersion !== '?' ? info.mcVersion : 'этой версии';
@@ -76,8 +95,19 @@ async function resolveLatestFor(rec, info) {
       noVersion: true,
     };
   }
+  const { mc, loader } = instanceContext(info);
   try {
-    return { latest: await catalog.resolveVersion(rec.projectId) };
+    // Передаём версию игры и загрузчик явно — без глобального контекста и без «чужого» кэша.
+    const latest = await catalog.resolveVersion(rec.projectId, { mc, loader });
+    const loaders = (latest.loaders || []).map((x) => String(x).toLowerCase());
+    const gvs = latest.gameVersions || [];
+    if (loader && !loaders.includes(loader)) {
+      throw new Error(`У мода нет версии для ${loaderLabel(loader)}${mc ? ` (Minecraft ${mc})` : ''}`);
+    }
+    if (mc && gvs.length && !gvs.includes(mc)) {
+      throw new Error(`У мода нет версии для Minecraft ${mc}`);
+    }
+    return { latest };
   } catch (e) {
     return { latest: null, latestError: e.message, noVersion: isNoVersionError(e.message) };
   }
@@ -167,11 +197,38 @@ function dependencyProblems(latest, state) {
   return problems;
 }
 
-function findInstalled(rec, list, projects) {
+/** Совместим ли реально лежащий в mods/ файл с текущей сборкой (по метаданным JAR, а не по кэшу каталога). */
+function fileCompat(meta, ctx) {
+  if (!meta) return { compatible: true, loader: '', reason: '' };
+  const compatOk = !meta.compat || meta.compat.ok !== false;
+  if (!compatOk) return { compatible: false, loader: normalizeLoaderKey(meta.loader), reason: String((meta.compat && meta.compat.reason) || 'не подходит для этой сборки') };
+  const loader = normalizeLoaderKey(meta.loader);
+  if (loader && ctx.loader && loader !== ctx.loader) {
+    return { compatible: false, loader, reason: `файл для ${loaderLabel(loader)}, а сборка на ${loaderLabel(ctx.loader)}` };
+  }
+  return { compatible: true, loader, reason: '' };
+}
+
+function findInstalled(rec, list, projects, ctx) {
   const p = projects[rec.projectId];
   if (!p || !p.fileName) return null;
-  if (!fs.existsSync(path.join(mods.modsDir(), p.fileName))) return null;
-  return { versionNumber: p.versionNumber, versionId: p.versionId, fileName: p.fileName };
+  const abs = path.join(mods.modsDir(), p.fileName);
+  if (!fs.existsSync(abs)) return null;
+  let meta = null;
+  try {
+    meta = mods.getModByFile(p.fileName);
+    if (!meta) meta = list instanceof Map ? (list.get(p.fileName) || null) : ((list || []).find((m) => m.fileName === p.fileName) || null);
+  } catch {}
+  const chk = fileCompat(meta, ctx);
+  return {
+    versionNumber: (meta && meta.version) || p.versionNumber,
+    versionId: p.versionId,
+    fileName: p.fileName,
+    loader: chk.loader,
+    compatible: chk.compatible,
+    brokenReason: chk.reason,
+    meta,
+  };
 }
 
 function sameAsLatest(installed, latest) {
@@ -181,9 +238,11 @@ function sameAsLatest(installed, latest) {
 }
 
 async function resolveCandidates(info, projects, list) {
+  const ctx = instanceContext(info);
+  const byFile = new Map((list || []).map((m) => [m.fileName, m]));
   const resolved = [];
   for (const rec of RECOMMENDED) {
-    const installed = findInstalled(rec, list, projects);
+    const installed = findInstalled(rec, byFile, projects, ctx);
     const r = await resolveLatestFor(rec, info);
     resolved.push({
       rec,
@@ -199,9 +258,16 @@ async function resolveCandidates(info, projects, list) {
   }
   // Установленные проекты берём из состояния каталога целиком: зависимости вроде Fabric API
   // или CreativeCore не входят в наш список рекомендаций, но могут быть уже установлены.
+  // Несовместимые (чужой загрузчик / другой Minecraft) файлы зависимостью не считаем.
   const installedPids = new Set();
   for (const [pid, p] of Object.entries(projects || {})) {
-    if (p && p.fileName && fs.existsSync(path.join(mods.modsDir(), p.fileName))) installedPids.add(pid);
+    if (!p || !p.fileName) continue;
+    if (!fs.existsSync(path.join(mods.modsDir(), p.fileName))) continue;
+    let meta = byFile.get(p.fileName);
+    if (!meta) {
+      try { meta = mods.getModByFile(p.fileName); } catch {}
+    }
+    if (fileCompat(meta, ctx).compatible) installedPids.add(pid);
   }
   const available = new Map();
   const depReason = new Map();
@@ -294,7 +360,8 @@ async function boostStatus() {
     const { rec, installed, latest } = c;
     let state;
     if (installed) {
-      state = c.available ? (sameAsLatest(installed, latest) ? 'installed' : 'update') : 'installed';
+      if (!installed.compatible) state = c.available ? 'repair' : 'broken';
+      else state = 'installed'; // подобранную вручную совместимую версию не обновляем
     } else {
       state = c.available ? 'missing' : 'unavailable';
     }
@@ -307,7 +374,13 @@ async function boostStatus() {
       projectId: rec.projectId,
       why: rec.why,
       available: c.available,
-      installed: installed ? { version: installed.versionNumber, fileName: installed.fileName } : null,
+      installed: installed ? {
+        version: installed.versionNumber,
+        fileName: installed.fileName,
+        compatible: installed.compatible !== false,
+        brokenReason: installed.brokenReason || '',
+      } : null,
+      pinned: !!(installed && installed.compatible),
       latest: c.available && latest ? { version: latest.versionNumber, fileName: latest.fileName, size: latest.size, type: latest.versionType || 'release' } : null,
       latestError: c.latest ? '' : c.latestError,
       unavailableReason: c.unavailableReason,
@@ -379,10 +452,15 @@ async function applyBoost() {
         }
         continue;
       }
-      if (c.installed && sameAsLatest(c.installed, c.latest)) {
-        skipped.push({ projectId: rec.projectId, title: rec.title, versionNumber: c.installed.versionNumber });
-        preRows.push({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${c.installed.versionNumber} — уже установлен`, skip: true });
+      if (c.installed && c.installed.compatible) {
+        // Совместимую установленную версию не трогаем: она могла быть подобрана вручную
+        // под конкретную сборку, и её обновление способно сломать запуск.
+        skipped.push({ projectId: rec.projectId, title: rec.title, versionNumber: c.installed.versionNumber, pinned: true });
+        preRows.push({ stage: 'item', key: rec.key, status: 'ok', text: `${rec.name} ${c.installed.versionNumber} — оставляю выбранную версию`, skip: true });
         continue;
+      }
+      if (c.installed && !c.installed.compatible) {
+        preRows.push({ stage: 'item', key: rec.key, status: 'skip', text: `${rec.name}: ${c.installed.brokenReason || 'несовместимая версия'} — заменяю на ${c.latest.versionNumber}` });
       }
       planned.push({ rec, latest: c.latest, installed: c.installed });
     }
@@ -423,7 +501,7 @@ async function applyBoost() {
         stage: 'item',
         key: rec.key,
         status: 'working',
-        text: `${isUpdate ? 'Обновление' : 'Установка'}: ${rec.name} ${latest.versionNumber}`,
+        text: `${isUpdate ? 'Замена несовместимой версии' : 'Установка'}: ${rec.name} ${latest.versionNumber}`,
         percent: Math.round(((idx - 1) / Math.max(1, planned.length)) * 85),
       });
       try {
@@ -512,12 +590,60 @@ async function applyBoost() {
       emitProgress({ stage: 'item', key: 'kotomarh-multithread', status: 'error', text: `Kotomarh Multithread: ${e.message}` });
     }
 
+    // Тихая проверка запуска: игра стартует без окна, лаунчер читает лог и сам закрывает процесс.
+    // Если моды конфликтуют или не загрузились — изменения автоматически откатываются.
+    let verify = null;
+    let rolledBack = false;
+    try {
+      const game = require('./game');
+      emitProgress({ stage: 'verify', text: 'Тихо проверяю запуск игры с новыми модами…', percent: 99 });
+      verify = await game.verifyLaunchSilently({
+        timeoutMs: 150000,
+        onProgress: (text) => emitProgress({ stage: 'verify', text, percent: 99 }),
+      });
+    } catch (e) {
+      verify = { attempted: false, skipped: true, ok: false, reason: e.message };
+    }
+    if (verify && verify.attempted && verify.ok === false) {
+      emitProgress({ stage: 'rollback', text: 'Игра не запустилась — откатываю изменения…', percent: 99 });
+      try {
+        await rollbackBoost(backupId);
+        rolledBack = true;
+      } catch (e) {
+        manifest.errors.push('Не удалось откатить изменения: ' + e.message);
+        saveManifest();
+      }
+      emitProgress({ stage: 'done', text: rolledBack ? 'Запуск не удался — изменения откачены' : 'Запуск не удался', percent: 100 });
+      bus.emit('mods:changed');
+      return {
+        ok: false,
+        rolledBack,
+        verify,
+        backupId,
+        threads,
+        agent: {
+          ok: agentOk,
+          added: !!(agentOk && manifest.agent && manifest.agent.added),
+          updated: !!(agentOk && manifest.agent && manifest.agent.updated),
+          version: AGENT_VERSION,
+          threads,
+          path: 'kotomarh/' + AGENT_DEST,
+        },
+        added: manifest.added,
+        updated: manifest.replaced,
+        skipped: manifest.skipped,
+        unavailable: manifest.unavailable,
+        errors: manifest.errors,
+      };
+    }
+
     emitProgress({ stage: 'done', text: 'Многопоток включён', percent: 100 });
     bus.emit('mods:changed');
     return {
       ok: true,
       backupId,
       threads,
+      verify,
       agent: {
         ok: agentOk,
         added: !!(agentOk && manifest.agent && manifest.agent.added),
@@ -829,10 +955,59 @@ async function rollbackFpsPreset(backupId) {
   return { status: readFpsStatus(), backupId: bak.id };
 }
 
+// ---------- Наш мод многопотока: установка/включение без остальных оптимизаций ----------
+// Используется ИИ-помощником (команда multithread) и не зависит от подбора модов.
+
+function installOwnMod({ threads: threadsArg } = {}) {
+  const instDir = instanceDir();
+  if (!fs.existsSync(agentJarSrc)) throw new Error('В составе лаунчера нет файла мода многопотока — переустановите лаунчер.');
+  const ap = agentPaths(instDir);
+  const prev = readAgentState(instDir);
+  const rawThreads = Number(threadsArg);
+  const threads = Math.max(1, Math.min(32, Math.round(Number.isFinite(rawThreads) && rawThreads > 0 ? rawThreads : targetThreads())));
+  ensureDir(ap.dir);
+  fs.copyFileSync(agentJarSrc, ap.jar);
+  const now = Date.now();
+  const cfg = {
+    enabled: true,
+    threads,
+    version: AGENT_VERSION,
+    jar: AGENT_DEST,
+    installedAt: prev.config && prev.config.installedAt ? prev.config.installedAt : now,
+    updatedAt: now,
+  };
+  // Пишем строго UTF-8 без BOM: конфиг читают и лаунчер, и Java-агент.
+  fs.writeFileSync(ap.config, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  bus.emit('mods:changed');
+  return readAgentState(instDir);
+}
+
+function setOwnModEnabled(enabled) {
+  const instDir = instanceDir();
+  const ap = agentPaths(instDir);
+  const st = readAgentState(instDir);
+  if (enabled && !st.jarExists) return installOwnMod();
+  if (!st.configExists && !enabled) return st;
+  const now = Date.now();
+  const cfg = st.config ? { ...st.config } : {
+    threads: targetThreads(),
+    version: AGENT_VERSION,
+    jar: AGENT_DEST,
+    installedAt: now,
+  };
+  cfg.enabled = !!enabled;
+  cfg.updatedAt = now;
+  ensureDir(ap.dir);
+  fs.writeFileSync(ap.config, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+  bus.emit('mods:changed');
+  return readAgentState(instDir);
+}
+
 module.exports = {
   RECOMMENDED,
   AGENT_VERSION,
   AGENT_JAR,
+  AGENT_DEST,
   boostStatus,
   applyBoost,
   rollbackBoost,
@@ -840,8 +1015,11 @@ module.exports = {
   defaultThreads,
   targetThreads,
   agentPaths,
+  agentJarSrc,
   readAgentState,
   agentLaunchOptions,
+  installOwnMod,
+  setOwnModEnabled,
   readFpsStatus,
   applyFpsPreset,
   rollbackFpsPreset,

@@ -15,6 +15,7 @@ const settings = require('./settings');
 const packs = require('./packs');
 const catalog = require('./catalog');
 const mods = require('./mods');
+const boost = require('./boost');
 const { writeJson } = require('./util');
 
 let server = null;
@@ -138,6 +139,30 @@ function installedSummary(kind) {
   }));
 }
 
+function multithreadInfo() {
+  try {
+    const inst = settings.getInstanceInfo();
+    if (!inst.instanceDir) {
+      return { installed: false, enabled: false, jarExists: false, configExists: false, version: '', threads: 0, sourceVersion: boost.AGENT_VERSION, path: 'kotomarh/' + boost.AGENT_DEST, configPath: 'kotomarh/multithread.json' };
+    }
+    const st = boost.readAgentState(inst.instanceDir);
+    return {
+      installed: !!(st.jarExists && st.configExists),
+      enabled: !!st.enabled,
+      jarExists: !!st.jarExists,
+      configExists: !!st.configExists,
+      version: st.version || '',
+      threads: st.threads || 0,
+      sourceVersion: boost.AGENT_VERSION,
+      path: 'kotomarh/' + boost.AGENT_DEST,
+      configPath: 'kotomarh/multithread.json',
+      note: 'Наш мод — Java-агент: лаунчер подключает его через -javaagent, в mods/ его класть не нужно. Строка в F3 появляется при следующем запуске игры.',
+    };
+  } catch (e) {
+    return { installed: false, enabled: false, error: (e && e.message) || String(e) };
+  }
+}
+
 function statePayload() {
   const inst = settings.getInstanceInfo();
   const sh = packs.listPacks('shader');
@@ -147,6 +172,7 @@ function statePayload() {
     loader: inst.loader,
     loaderVersion: inst.loaderVersion,
     instanceDir: inst.instanceDir,
+    multithread: multithreadInfo(),
     iris: irisInfo(),
     shader: { active: sh.activeShader, shaderPack: sh.shaderPack, shaderEnabled: sh.shaderEnabled },
     resourcepack: { enabledInGame: rp.enabledInGame, incompatibleInGame: rp.incompatibleInGame },
@@ -286,6 +312,23 @@ async function handle(req, res) {
       if (u.pathname === '/iris') {
         const r = await catalog.ensureIris();
         return sendJson(res, 200, r);
+      }
+
+      // Наш мод Kotomarh Multithread: это Java-агент в kotomarh/, а не мод в mods/.
+      if (u.pathname === '/multithread') {
+        const action = String(body.action || 'install').toLowerCase();
+        const inst = settings.getInstanceInfo();
+        if (!inst.instanceDir) throw new Error('Не выбрана сборка Minecraft');
+        if (action === 'status') return sendJson(res, 200, { ok: true, multithread: multithreadInfo() });
+        if (action === 'install') {
+          const st = boost.installOwnMod({ threads: body.threads });
+          return sendJson(res, 200, { ok: true, action, multithread: multithreadInfo(), state: st });
+        }
+        if (action === 'enable' || action === 'disable') {
+          const st = boost.setOwnModEnabled(action === 'enable');
+          return sendJson(res, 200, { ok: true, action, multithread: multithreadInfo(), state: st });
+        }
+        throw new Error('Неизвестное действие для multithread: ' + action + ' (можно: install, enable, disable, status)');
       }
 
       if (u.pathname === '/activate' || u.pathname === '/deactivate') {

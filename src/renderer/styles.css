@@ -2521,3 +2521,94 @@ html.win-inactive .skin3d-spin { animation-play-state: paused; }
 .upd-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .upd-row b { font-size: 13px; }
 .upd-row .field-hint { margin-top: 2px; }
+
+/* ---------- Сборки (готовые модпаки Modrinth) ---------- */
+.modpacks-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+  padding: 16px 18px;
+  background: linear-gradient(120deg, rgba(var(--accent-rgb), 0.12), rgba(var(--glow2-rgb), 0.06) 55%, rgba(255, 255, 255, 0.02));
+  border-color: rgba(var(--accent-rgb), 0.22);
+}
+.modpacks-hero-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: rgba(var(--accent-rgb), 0.16);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+  color: var(--accent-text);
+}
+.modpacks-hero-icon .ic { width: 22px; height: 22px; }
+.modpacks-hero-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.modpacks-hero-text b { font-size: 14px; color: #f1f6fc; }
+.modpacks-hero-text span { font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+
+.mp-card .proj-desc { min-height: 38px; }
+.mp-card-badges { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.mp-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 7px; border-radius: 999px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04);
+  font-size: 10.5px; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.mp-badge.ok { color: var(--accent-text); border-color: rgba(var(--accent-rgb), 0.35); background: rgba(var(--accent-rgb), 0.1); }
+.mp-badge.loader { color: #bfdbfe; border-color: rgba(96, 165, 250, 0.32); background: rgba(96, 165, 250, 0.1); }
+.mp-empty {
+  grid-column: 1 / -1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  padding: 36px 18px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5;
+  border: 1px dashed var(--line-strong); border-radius: 16px;
+}
+.mp-empty .ic { width: 26px; height: 26px; color: var(--muted-2); }
+.mp-empty b { color: var(--text); font-size: 14px; }
+.mp-loading { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 38px 12px; color: var(--muted); font-size: 13.5px; }
+
+.modpack-card { width: min(740px, 100%); }
+.modpack-card .details-head { padding-right: 0; }
+.mp-head-title { display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.mp-head-title h2 { margin: 0; font-size: 20px; line-height: 1.25; letter-spacing: -0.01em; color: #f3f8fc; }
+.mp-desc { margin: 14px 0 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+.mp-box {
+  margin-top: 14px; padding: 13px 14px; border-radius: 14px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025);
+}
+.mp-box-title { margin: 0 0 9px; font-size: 13px; font-weight: 800; color: #eef6ff; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mp-box-title small { font-weight: 500; font-size: 11.5px; color: var(--muted); }
+.mp-version-select { width: 100%; margin-bottom: 10px; }
+.mp-version-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mp-version-warn {
+  margin-top: 10px; padding: 9px 11px; border-radius: 10px; font-size: 12px; line-height: 1.45;
+  border: 1px solid rgba(251, 191, 36, 0.3); background: rgba(251, 191, 36, 0.08); color: #fde68a;
+}
+.mp-installed-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 10px; border-radius: 11px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.025);
+  font-size: 12.5px; color: var(--muted);
+}
+.mp-installed-row + .mp-installed-row { margin-top: 6px; }
+.mp-installed-row b { color: #eef6ff; font-weight: 700; overflow-wrap: anywhere; }
+.mp-installed-row .btn { flex-shrink: 0; }
+.mp-name-label { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin: 0 0 7px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.mp-name-label small { font-weight: 500; font-size: 11px; color: var(--muted-2); }
+.mp-name-input { width: 100%; height: 44px; font-size: 14px; }
+.mp-name-hint { margin-top: 7px; font-size: 11.5px; line-height: 1.45; color: var(--muted); }
+.mp-name-hint.error { color: #fca5a5; }
+.mp-progress { margin-top: 14px; }
+.mp-progress.hidden, .mp-error.hidden, .mp-note.hidden { display: none; }
+.mp-error { margin-top: 12px; }
+.mp-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+.mp-actions .mp-note { margin-right: auto; font-size: 11.5px; line-height: 1.45; color: var(--muted); max-width: 360px; }
+.mp-actions .btn { min-width: 150px; }
+.mp-state { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 28px 12px; color: var(--muted); font-size: 13px; text-align: center; }
+.mp-select-state { padding: 14px; border: 1px dashed var(--line-strong); border-radius: 12px; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+@media (max-width: 620px) {
+  .modpacks-hero { align-items: flex-start; }
+  .mp-actions { flex-direction: column-reverse; align-items: stretch; }
+  .mp-actions .mp-note { max-width: none; }
+  .mp-actions .btn { width: 100%; }
+}

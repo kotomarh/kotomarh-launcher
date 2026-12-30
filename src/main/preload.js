@@ -63,6 +63,11 @@ contextBridge.exposeInMainWorld('api', {
     toggle: (fileName) => invoke('mods:toggle', fileName),
     remove: (fileName) => invoke('mods:delete', fileName),
   },
+  modpacks: {
+    search: (args) => invoke('modpacks:search', args || {}),
+    versions: (id) => invoke('modpacks:versions', id),
+    install: (args) => invoke('modpacks:install', args || {}),
+  },
   catalog: {
     search: (args) => invoke('catalog:search', args),
     install: (args) => invoke('catalog:install', args),

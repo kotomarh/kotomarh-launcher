@@ -33,6 +33,7 @@ const USAGE = `Kotomarh Launcher — помощник по шейдерам и �
   deactivate <shader|resourcepack> <файл|slug>
   remove <shader|resourcepack> <файл|slug>
   iris
+  multithread [status|install|enable|disable] [--threads N]   (наш мод Kotomarh Multithread — Java-агент в kotomarh/)
 `;
 
 function usage(out) {
@@ -144,6 +145,16 @@ function printState(d) {
         : d.iris && d.iris.disabled
           ? `выключен в mods (${d.iris.fileName || 'iris'}) — включится сам при install shader или командой iris`
           : 'НЕ установлен — для шейдеров нужен, установится сам при install shader'
+    }`
+  );
+  const mt = d.multithread || {};
+  lines.push(
+    `Kotomarh Multithread (наш мод, Java-агент в kotomarh/): ${
+      mt.installed && mt.enabled
+        ? `включён, версия ${mt.version || mt.sourceVersion || '?'}${mt.threads ? `, потоков: ${mt.threads}` : ''}`
+        : mt.installed
+          ? 'установлен, но выключен'
+          : 'не установлен — команда: multithread install'
     }`
   );
   const a = d.shader || {};
@@ -305,6 +316,28 @@ async function main() {
     const d = await request('POST', '/deactivate', { kind, ref });
     if (kind === 'shader') console.log(d.active ? `Активный шейдер: ${d.active}` : 'Шейдеры выключены');
     else console.log(`Ресурс-паки в options.txt: ${(d.enabledInGame || []).join(', ') || 'нет'}`);
+    return;
+  }
+  if (cmd === 'multithread' || cmd === 'ownmod') {
+    const sub = String(raw.shift() || 'status').toLowerCase();
+    const { opts } = parseArgs(raw);
+    let action = 'status';
+    if (sub === 'install' || sub === 'on') action = 'install';
+    else if (sub === 'enable') action = 'enable';
+    else if (sub === 'disable' || sub === 'off') action = 'disable';
+    else if (sub === 'status' || sub === 'list') action = 'status';
+    else throw new Error(`Неизвестное действие multithread: ${sub}. Можно: status, install, enable, disable`);
+    const d = await request('POST', '/multithread', { action, threads: opts.threads ? Number(opts.threads) : undefined });
+    const m = d.multithread || {};
+    if (m.installed && m.enabled) {
+      console.log(`Kotomarh Multithread включён: версия ${m.version || m.sourceVersion || '?'}, потоков: ${m.threads || '?'}.`);
+      console.log(`Файлы: ${m.path} и ${m.configPath} (Java-агент, подключается через -javaagent; в папке mods/ его нет и не должно быть).`);
+      console.log('Строка «Kotomarh Multithread» появится в F3 после следующего запуска игры.');
+    } else if (m.installed) {
+      console.log('Kotomarh Multithread установлен, но выключен. Включить: multithread enable');
+    } else {
+      console.log('Kotomarh Multithread не установлен. Установить: multithread install');
+    }
     return;
   }
   if (cmd === 'remove' || cmd === 'delete') {
