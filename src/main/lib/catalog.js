@@ -8,6 +8,7 @@ const bus = require('./bus');
 const settings = require('./settings');
 const mods = require('./mods');
 const packs = require('./packs');
+const proxy = require('./proxy');
 const { fetchJson, hashFileSync, ensureDir } = require('./util');
 
 const API = 'https://api.modrinth.com/v2';
@@ -110,10 +111,15 @@ async function cfFetch(pathAndQuery) {
   let res;
   for (let attempt = 0; attempt < 2; attempt++) {
     const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined;
+    const viaProxy = proxy.isEnabled();
     try {
-      res = await fetch(`${CF}${pathAndQuery}`, { headers: CF_HEADERS, signal });
+      res = viaProxy
+        ? await proxy.request(`${CF}${pathAndQuery}`, { headers: CF_HEADERS, signal, timeoutMs: 15000 })
+        : await fetch(`${CF}${pathAndQuery}`, { headers: CF_HEADERS, signal });
     } catch (e) {
-      throw new Error(`Не удалось подключиться к CurseForge: ${e.message}`);
+      throw new Error(viaProxy
+        ? `Не удалось подключиться к CurseForge через прокси: ${e.message}`
+        : `Не удалось подключиться к CurseForge: ${e.message}`);
     }
     if (attempt === 0 && (res.status === 403 || res.status === 429 || res.status >= 500)) {
       await res.text().catch(() => {});
@@ -1603,7 +1609,7 @@ async function importFromUrl(rawUrl) {
       const version = await resolveVersion(pid, { versionNumber });
       const report = await downloadVersion(version, { projectId: pid, slug: proj.slug, title: proj.title });
       bus.emit('mods:changed');
-      identifyAt = 0;
+      installedCache.delete(activeVersionId() || '__active__');
       emitProgress({ kind, stage: 'done', text: 'Готово', progress: 1 });
       return {
         status: report.status,
@@ -1617,7 +1623,7 @@ async function importFromUrl(rawUrl) {
     }
     const res = await installProject(pid, proj.slug, proj.title);
     bus.emit('mods:changed');
-    identifyAt = 0;
+    installedCache.delete(activeVersionId() || '__active__');
     const first = res.installed.find((x) => x.projectId === pid);
     return {
       status: first ? first.status : 'unchanged',
@@ -1638,7 +1644,7 @@ async function importFromUrl(rawUrl) {
     const proj = await cfProjectNorm(slug);
     const res = await installProject(proj.id, proj.slug, proj.title, { source: 'curseforge' });
     bus.emit('mods:changed');
-    identifyAt = 0;
+    installedCache.delete(activeVersionId() || '__active__');
     const first = res.installed.find((x) => x.projectId === proj.id);
     return {
       status: first ? first.status : 'unchanged',
@@ -1667,7 +1673,7 @@ async function importFromUrl(rawUrl) {
   }
   if (report.status === 'added' || report.status === 'replaced') {
     bus.emit('mods:changed');
-    identifyAt = 0;
+    installedCache.delete(activeVersionId() || '__active__');
   }
   emitProgress({ kind, stage: 'done', text: 'Готово', progress: 1 });
   return report;

@@ -49,11 +49,19 @@ function hashFileSync(file, algo = 'sha1') {
   return hashBuffer(fs.readFileSync(file), algo);
 }
 
+function proxyLib() {
+  // Ленивое подключение: settings.js сам требует util.js при загрузке.
+  try { return require('./proxy'); } catch { return null; }
+}
+
 async function fetchJson(url, opts = {}) {
-  const res = await fetch(url, {
-    ...opts,
-    headers: { 'User-Agent': UA, Accept: 'application/json', ...(opts.headers || {}) },
-  });
+  const { proxy: proxyFlag, ...rest } = opts || {};
+  const init = {
+    ...rest,
+    headers: { 'User-Agent': UA, Accept: 'application/json', ...(rest.headers || {}) },
+  };
+  const pl = proxyFlag !== false ? proxyLib() : null;
+  const res = pl && pl.isEnabled() ? await pl.request(url, init) : await fetch(url, init);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`HTTP ${res.status} ${res.statusText} — ${url}${text ? ' — ' + text.slice(0, 200) : ''}`);
@@ -63,11 +71,17 @@ async function fetchJson(url, opts = {}) {
 
 /**
  * Скачивает файл, проверяет контрольную сумму (если задана) и атомарно сохраняет.
+ * При включённом в настройках прокси скачивание идёт через него.
  */
-async function downloadToFile(url, dest, { sha1, sha512, onProgress } = {}) {
+async function downloadToFile(url, dest, { sha1, sha512, onProgress, proxy: proxyFlag } = {}) {
   let res;
   try {
-    res = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+    const pl = proxyFlag !== false ? proxyLib() : null;
+    if (pl && pl.isEnabled()) {
+      res = await pl.request(url, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+    } else {
+      res = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'follow' });
+    }
   } catch (e) {
     throw new Error(`Не удалось подключиться к ${new URL(url).host}: ${e.cause?.code || e.message}`);
   }

@@ -2044,6 +2044,16 @@ function renderSettings() {
   const bth = $('#setBoostThreadsHint');
   if (bth) bth.textContent = `Применится при следующем нажатии «Включить многопоток». Авто = половина логических потоков процессора (у вас ${logical} логических потоков → ${autoThreads}). Настройка применяется к Kotomarh Multithread.`;
 
+  const pEnabled = $('#setProxyEnabled');
+  if (pEnabled) pEnabled.checked = !!s.proxyEnabled;
+  const pUrl = $('#setProxyUrl');
+  if (pUrl && document.activeElement !== pUrl) pUrl.value = s.proxyUrl || 'http://127.0.0.1:10810';
+  const pBadge = $('#setProxyBadge');
+  if (pBadge) {
+    pBadge.textContent = s.proxyEnabled ? 'вкл' : 'выкл';
+    pBadge.className = s.proxyEnabled ? 'badge ok' : 'badge';
+  }
+
   renderUpdatesUi();
   renderOpenCodeUi();
   renderMigration();
@@ -4953,6 +4963,54 @@ function bindSettings() {
       await refreshInfo();
       toast(`Ник: ${v}`, 'success', 2000);
     } catch (err) { toast(err.message, 'error'); }
+  });
+
+  on('#setProxyEnabled', 'change', async (e) => {
+    try {
+      await api.settings.update({ proxyEnabled: !!e.target.checked });
+      await refreshInfo();
+      toast(e.target.checked ? 'Прокси включён для лаунчера и загрузок Minecraft' : 'Прокси выключен', 'success', 2400);
+    } catch (err) {
+      e.target.checked = !e.target.checked;
+      toast(err.message, 'error');
+    }
+  });
+  on('#setProxyUrl', 'change', async (e) => {
+    const v = String(e.target.value || '').trim() || 'http://127.0.0.1:10810';
+    try {
+      await api.settings.update({ proxyUrl: v });
+      await refreshInfo();
+      const resEl = $('#proxyTestResult');
+      if (resEl) { resEl.textContent = ''; resEl.style.color = ''; }
+      toast('Адрес прокси сохранён', 'success', 2000);
+    } catch (err) { toast(err.message, 'error'); }
+  });
+  on('#btnProxyTest', 'click', async () => {
+    const btn = $('#btnProxyTest');
+    const lbl = $('#btnProxyTestText');
+    const resEl = $('#proxyTestResult');
+    if (!btn || btn.disabled) return;
+    const url = String(($('#setProxyUrl') && $('#setProxyUrl').value) || '').trim();
+    btn.disabled = true;
+    if (lbl) lbl.textContent = 'Проверяю…';
+    if (resEl) { resEl.textContent = ''; resEl.style.color = ''; }
+    try {
+      const r = await api.settings.testProxy(url);
+      if (resEl) {
+        if (r && r.ok) {
+          resEl.textContent = `Прокси работает: CurseForge ответил за ${r.ms} мс`;
+          resEl.style.color = '#22c55e';
+        } else {
+          resEl.textContent = `Не удалось: ${(r && r.error) || 'неизвестная ошибка'}`;
+          resEl.style.color = '#ef4444';
+        }
+      }
+    } catch (e) {
+      if (resEl) { resEl.textContent = `Не удалось: ${e.message || e}`; resEl.style.color = '#ef4444'; }
+    } finally {
+      btn.disabled = false;
+      if (lbl) lbl.textContent = 'Проверить соединение';
+    }
   });
 
   on('#setRam', 'input', (e) => { $('#setRamLabel').textContent = ramLabel(Number(e.target.value)); });

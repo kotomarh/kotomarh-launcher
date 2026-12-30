@@ -42,6 +42,10 @@ const DEFAULTS = {
   radminNetwork: '',
   // Автообновления лаунчера
   autoUpdate: true,
+  // Встроенный прокси для запросов лаунчера (каталог, загрузки Minecraft/модов).
+  // Не меняет системный прокси и не влияет на другие программы.
+  proxyEnabled: false,
+  proxyUrl: 'http://127.0.0.1:10810',
 };
 
 let settings = { ...DEFAULTS };
@@ -659,6 +663,11 @@ function updateSettings(patch) {
   if (clean.serverMemMb !== undefined) clean.serverMemMb = Math.max(0, Math.min(65536, Math.round(Number(clean.serverMemMb) || 0)));
   if (clean.radminNetwork !== undefined) clean.radminNetwork = String(clean.radminNetwork || '').trim().slice(0, 64);
   if (clean.autoUpdate !== undefined) clean.autoUpdate = !!clean.autoUpdate;
+  if (clean.proxyEnabled !== undefined) clean.proxyEnabled = !!clean.proxyEnabled;
+  if (clean.proxyUrl !== undefined) {
+    const v = String(clean.proxyUrl || '').trim().slice(0, 300);
+    clean.proxyUrl = v || DEFAULTS.proxyUrl;
+  }
   if (clean.opencodeCli !== undefined) clean.opencodeCli = String(clean.opencodeCli || '');
   // Если ник меняют в настройках — переименовываем активный офлайн-аккаунт, чтобы список не расходился.
   // Официальный ник Майкрософт задаётся профилем Minecraft и здесь не меняется.

@@ -22,6 +22,7 @@ if (profileArg) {
 
 const bus = require('./lib/bus');
 const settings = require('./lib/settings');
+const proxy = require('./lib/proxy');
 const mods = require('./lib/mods');
 const packs = require('./lib/packs');
 const catalog = require('./lib/catalog');
@@ -197,6 +198,13 @@ function registerIpc() {
     }
     try { updater.onSettingsChanged(); } catch {}
     return appInfo();
+  }));
+
+  ipcMain.handle('settings:testProxy', wrap(async (rawUrl) => {
+    const url = rawUrl !== undefined && rawUrl !== null && String(rawUrl).trim()
+      ? String(rawUrl).trim()
+      : settings.getSettings().proxyUrl;
+    return proxy.test(url);
   }));
 
   // ---------- Скачивание и переименование версий Minecraft ----------

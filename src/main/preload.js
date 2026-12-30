@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('api', {
     update: (patch) => invoke('settings:update', patch),
     pickJava: () => invoke('settings:pickJava'),
     pickMcDir: () => invoke('settings:pickMcDir'),
+    testProxy: (url) => invoke('settings:testProxy', url),
   },
   versions: {
     list: (opts) => invoke('versions:list', opts || {}),

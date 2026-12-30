@@ -94,10 +94,15 @@ function naturalCompare(a, b) {
   return 0;
 }
 
+async function netFetch(url, init) {
+  const proxy = require('./proxy');
+  return proxy.isEnabled() ? proxy.request(url, init) : fetch(url, init);
+}
+
 async function fetchText(url) {
   let res;
   try {
-    res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' }, redirect: 'follow' });
+    res = await netFetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' }, redirect: 'follow' });
   } catch (e) {
     throw new Error(`Не удалось подключиться к ${new URL(url).host}: ${e.cause?.code || e.message}`);
   }
@@ -164,7 +169,7 @@ async function fetchFabricItems(mc) {
 async function gameFetchJson(url) {
   let res;
   try {
-    res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, redirect: 'follow' });
+    res = await netFetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, redirect: 'follow' });
   } catch (e) {
     throw new Error(`Не удалось подключиться к ${new URL(url).host}: ${e.cause?.code || e.message}`);
   }
