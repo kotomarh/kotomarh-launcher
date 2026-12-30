@@ -29,7 +29,17 @@ function effectiveVersionType(versionType, versionNumber) {
 // CurseForge: официальный API требует ключ, поэтому используем публичное зеркало api.curse.tools
 // (облако Cloudflare пропускает только запросы с браузерным User-Agent).
 const CF = 'https://api.curse.tools/v1';
-const CF_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+const CF_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const CF_HEADERS = {
+  'User-Agent': CF_UA,
+  Accept: 'application/json, text/plain, */*',
+  'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+  Origin: 'https://www.curseforge.com',
+  Referer: 'https://www.curseforge.com/',
+  'sec-ch-ua': '"Chromium";v="131", "Not_A Brand";v="24"',
+  'sec-ch-ua-mobile': '?0',
+  'sec-ch-ua-platform': '"Windows"',
+};
 const CF_CLASS = { mod: 6, resourcepack: 12, shader: 6552 };
 const CF_LOADER = { forge: 1, fabric: 4, quilt: 5, neoforge: 6 };
 
@@ -97,15 +107,20 @@ function cfIdOf(idOrSlug) {
 
 /** Запрос к api.curse.tools: возвращает весь JSON-ответ (обычно { data, pagination }). */
 async function cfFetch(pathAndQuery) {
-  const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined;
   let res;
-  try {
-    res = await fetch(`${CF}${pathAndQuery}`, {
-      headers: { 'User-Agent': CF_UA, Accept: 'application/json' },
-      signal,
-    });
-  } catch (e) {
-    throw new Error(`Не удалось подключиться к CurseForge: ${e.message}`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined;
+    try {
+      res = await fetch(`${CF}${pathAndQuery}`, { headers: CF_HEADERS, signal });
+    } catch (e) {
+      throw new Error(`Не удалось подключиться к CurseForge: ${e.message}`);
+    }
+    if (attempt === 0 && (res.status === 403 || res.status === 429 || res.status >= 500)) {
+      await res.text().catch(() => {});
+      await new Promise((r) => setTimeout(r, 500));
+      continue;
+    }
+    break;
   }
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
