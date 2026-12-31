@@ -1,9 +1,9 @@
 profile.FPS=Максимум FPS
-profile.FPS.comment=Без теней, облаков и тумана — минимальная нагрузка на железо.
+profile.FPS.comment=Без теней, облаков, тумана и эффектов воды — минимальная нагрузка на железо.
 profile.BALANCED=Баланс
-profile.BALANCED.comment=Объёмные облака, мягкие тени и лёгкий туман. Рекомендуется.
+profile.BALANCED.comment=Объёмные облака, мягкие тени, лёгкий туман и красивая вода. Рекомендуется.
 profile.BEAUTIFUL=Красиво
-profile.BEAUTIFUL.comment=Самые мягкие тени, объёмные облака, туман и лёгкая виньетка.
+profile.BEAUTIFUL.comment=Самые мягкие тени, объёмные облака, туман, красивая вода и лёгкая виньетка.
 
 option.SHADOWS=Тени
 option.SHADOW_QUALITY=Качество теней
@@ -16,4 +16,5 @@ option.CLOUD_AMOUNT=Плотность облаков
 option.DISTANCE_FOG=Лёгкий туман вдали
 option.FOG_STRENGTH=Сила тумана
 option.COLOR_GRADE=Цветокоррекция
+option.WATER_EFFECTS=Вода: отражения, глубина и капли
 option.VIGNETTE=Виньетка
