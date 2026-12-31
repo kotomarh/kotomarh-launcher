@@ -1,12 +1,15 @@
 profile.FPS=Max FPS
-profile.FPS.comment=No shadows, clouds or fog — lowest possible load.
+profile.FPS.comment=No shadows, clouds or fog - lowest possible load.
 profile.BALANCED=Balanced
-profile.BALANCED.comment=Volumetric clouds, fast shadows and light distance fog. Recommended.
+profile.BALANCED.comment=Volumetric clouds, soft shadows and light distance fog. Recommended.
 profile.BEAUTIFUL=Beautiful
-profile.BEAUTIFUL.comment=Soft shadows, volumetric clouds, fog and a light vignette.
+profile.BEAUTIFUL.comment=Softest shadows, volumetric clouds, fog and a light vignette.
 
 option.SHADOWS=Shadows
-option.SHADOW_QUALITY=Soft shadows (4 taps)
+option.SHADOW_QUALITY=Shadow quality
+value.SHADOW_QUALITY.0=Hard (1 tap)
+value.SHADOW_QUALITY.1=Soft (4 taps)
+value.SHADOW_QUALITY.2=Softest (9 taps)
 option.SHADOW_DARKNESS=Shadow darkness
 option.VOLUMETRIC_CLOUDS=Volumetric clouds
 option.CLOUD_AMOUNT=Cloud amount

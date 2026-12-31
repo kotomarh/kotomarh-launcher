@@ -1,6 +1,6 @@
 #version 120
 
-// Ванильные плоские облака отключаем: вместо них в composite рисуются объёмные.
+// Discard vanilla flat clouds: volumetric clouds are drawn in composite instead.
 void main() {
     discard;
 }

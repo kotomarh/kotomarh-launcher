@@ -11,7 +11,7 @@ void main() {
 #if SHADOWS
     gl_Position = ftransform();
 #else
-    // В профиле «Максимум FPS» теней нет — вершины уводятся за пределы клипа.
+    // The FPS profile has no shadows: move vertices outside the clip volume.
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 #endif
 }

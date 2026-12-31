@@ -1,13 +1,13 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.0 — лёгкие эффекты для слабых ПК =====
-// Объёмные облака: 3 шага по слою + дешёвый шум, только по небу.
-// Тени: карта 512, дистанция 64, 1 или 4 отсчёта, без тяжёлых фильтров.
-// Туман: экспоненциальная дымка вдали, мягко и без god rays.
-// Значения по умолчанию совпадают с профилем BALANCED.
+// ===== Kotomarh Shaders v1.1 - lightweight effects for low-end PCs =====
+// Volumetric clouds: 3 steps per layer + cheap noise, sky pixels only.
+// Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
+// Fog: exponential distance haze, soft and without god rays.
+// Default values must match the BALANCED profile.
 
 #define SHADOWS 1 // [0 1]
-#define SHADOW_QUALITY 0 // [0 1]
+#define SHADOW_QUALITY 1 // [0 1 2]
 #define SHADOW_DARKNESS 0.62 // [0.35 0.45 0.55 0.62 0.70 0.80 1.00]
 #define VOLUMETRIC_CLOUDS 1 // [0 1]
 #define CLOUD_AMOUNT 0.85 // [0.25 0.50 0.75 0.85 1.00]
@@ -42,20 +42,38 @@ float getShadow(vec3 playerPos) {
     vec4 sp = shadowProjection * (shadowModelView * vec4(playerPos, 1.0));
     if (sp.w <= 0.0001) return 0.0;
     vec3 proj = sp.xyz / sp.w * 0.5 + 0.5;
-    if (proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998 || proj.z < 0.0 || proj.z > 1.0) return 0.0;
+    if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) return 0.0;
+
+    // Fade shadows out near the shadow map border instead of cutting them off abruptly.
+    float edgeX = smoothstep(0.0, 0.05, proj.x) * (1.0 - smoothstep(0.95, 1.0, proj.x));
+    float edgeY = smoothstep(0.0, 0.05, proj.y) * (1.0 - smoothstep(0.95, 1.0, proj.y));
+    float edge = edgeX * edgeY;
+
     float bias = 0.0014;
-#if SHADOW_QUALITY
     float tx = 1.0 / 512.0;
     float lit = 0.0;
-    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2(-tx, -tx)).r);
-    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2( tx, -tx)).r);
-    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2(-tx,  tx)).r);
-    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2( tx,  tx)).r);
+#if SHADOW_QUALITY == 2
+    // 9 taps with 1-2-1 weights (softest, BEAUTIFUL profile).
+    for (int x = -1; x <= 1; x++) {
+        for (int y = -1; y <= 1; y++) {
+            float w = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+            lit += w * step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2(float(x), float(y)) * tx).r);
+        }
+    }
+    lit /= 16.0;
+#elif SHADOW_QUALITY == 1
+    // 4 taps at half-texel offsets (soft, BALANCED profile).
+    vec2 h = vec2(0.5 * tx);
+    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2(-h.x, -h.y)).r);
+    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2( h.x, -h.y)).r);
+    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2(-h.x,  h.y)).r);
+    lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2( h.x,  h.y)).r);
     lit *= 0.25;
 #else
-    float lit = step(proj.z - bias, texture2D(shadowtex1, proj.xy).r);
+    // 1 tap (fastest, used by the FPS profile when shadows are enabled).
+    lit = step(proj.z - bias, texture2D(shadowtex1, proj.xy).r);
 #endif
-    return 1.0 - lit;
+    return (1.0 - lit) * edge;
 }
 #endif
 

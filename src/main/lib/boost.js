@@ -29,7 +29,6 @@ const agentJarSrc = path.join(__dirname, '..', 'assets', AGENT_JAR);
 const RECOMMENDED = [
   { key: 'sodium', name: 'Sodium', projectId: 'AANobbMI', slug: 'sodium', title: 'Sodium', why: 'Быстрый рендер: больше FPS и плавности' },
   { key: 'sodium-extra', name: 'Sodium Extra', projectId: 'PtjYWJkn', slug: 'sodium-extra', title: 'Sodium Extra', why: 'Дополнительные настройки графики для Sodium' },
-  { key: 'createbetterfps', name: 'Create: Better FPS', projectId: 'lMYIHZNH', slug: 'createbetterfps', title: 'Create: Better FPS', why: 'Оптимизация механизмов Create' },
   { key: 'lithium', name: 'Lithium', projectId: 'gvQqBUqZ', slug: 'lithium', title: 'Lithium', why: 'Ускорение игровой логики: тики, физика, ИИ' },
   { key: 'ferrite-core', name: 'FerriteCore', projectId: 'uXXizFIs', slug: 'ferrite-core', title: 'FerriteCore', why: 'Меньше потребление оперативной памяти' },
   { key: 'modernfix', name: 'ModernFix', projectId: 'nmDcB62a', slug: 'modernfix', title: 'ModernFix', why: 'Быстрый запуск, меньше лагов и потребления памяти' },
