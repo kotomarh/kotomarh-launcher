@@ -1,6 +1,6 @@
 # Kotomarh Shaders
 
-Лёгкий шейдер-пак v2.0 для Minecraft (Iris / OptiFine), встроенный в лаунчер Kotomarh Launcher.
+Лёгкий шейдер-пак v2.0.1 для Minecraft (Iris / OptiFine), встроенный в лаунчер Kotomarh Launcher.
 
 ## Что внутри
 

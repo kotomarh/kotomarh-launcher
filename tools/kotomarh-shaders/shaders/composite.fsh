@@ -1,6 +1,6 @@
 #version 120
 
-// ===== Kotomarh Shaders v2.0 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v2.0.1 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: dynamic visibility (200 blocks day / 150 night, about 55 near bright light), smooth haze,
@@ -381,7 +381,7 @@ bool waterSprite(vec3 worldCenter, float radius, vec2 screenUV, out vec2 spriteU
 // world-anchored soft mist puffs that rise, expand and fade like campfire smoke, plus tiny
 // bright droplets that arc up and fall back. Each 0.62-block world cell emits its own puffs
 // with random phase, drift, lifetime and size; no flat white sheet or surface wash.
-void waterfallParticles(vec3 wpos, float fallProx, float day, float weatherTone, float ft, vec3 screenUV, inout vec3 color) {
+void waterfallParticles(vec3 wpos, float fallProx, float day, float weatherTone, float ft, vec2 screenUV, inout vec3 color) {
     vec2 baseCell = floor(wpos.xz / WF_CELL);
     for (int cx = -2; cx <= 2; cx++) {
         for (int cz = -2; cz <= 2; cz++) {
