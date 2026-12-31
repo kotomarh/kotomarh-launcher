@@ -1,6 +1,6 @@
 #version 120
 
-// ===== Kotomarh Shaders v2.1.1 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v2.1.2 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // End (The End): no clouds at all; instead a procedural starry sky with a black hole and a glowing accretion disk.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
@@ -344,13 +344,20 @@ vec3 endSkyColor(vec3 d, float t) {
         vec2 rp = vec2(p.x * 0.906 + p.y * 0.423, -p.x * 0.423 + p.y * 0.906);
         vec2 e = vec2(rp.x, rp.y / 0.30);
         float re = length(e);
-        float ang = atan(e.y, e.x);
-        float spin = t * 0.55;
-        // Turbulent streaks and radial lanes that slowly rotate around the hole.
-        float turb = endNoise3(vec3(e.x * 7.0 + cos(ang + spin) * 1.2, e.y * 9.0, re * 18.0 - t * 1.3));
-        float turb2 = endNoise3(vec3(e.x * 19.0, e.y * 23.0, re * 36.0 - t * 2.2 + spin));
-        float lanes = 0.70 + 0.30 * sin(re * 55.0 + ang * 2.0 - t * 2.4 + turb * 4.0);
-        float streak = 0.76 + 0.24 * sin(ang * 7.0 + re * 26.0 - t * 1.8 + turb2 * 5.0);
+        // Very slow rigid rotation of the whole accretion disk in one fixed direction.
+        // The pattern is rotated in angle only: radial structure stays put, so nothing
+        // flows inward or outward as a wave in radius.
+        const float BH_SPIN = 0.030;
+        float spin = t * BH_SPIN;
+        float cs = cos(spin);
+        float sn = sin(spin);
+        vec2 er = vec2(e.x * cs - e.y * sn, e.x * sn + e.y * cs);
+        float ar = atan(er.y, er.x);
+        // Turbulent streaks and radial lanes keep fixed radii and turn rigidly with the disk.
+        float turb = endNoise3(vec3(er.x * 7.0, er.y * 9.0, re * 18.0));
+        float turb2 = endNoise3(vec3(er.x * 19.0, er.y * 23.0, re * 36.0));
+        float lanes = 0.70 + 0.30 * sin(re * 55.0 + ar * 2.0 + turb * 4.0);
+        float streak = 0.76 + 0.24 * sin(ar * 7.0 + re * 26.0 + turb2 * 5.0);
         float disk = smoothstep(0.125, 0.180, re) * (1.0 - smoothstep(0.30, 0.44, re));
         // Hot inner edge, a bright thin mid ring and a softer outer ring.
         float d1 = (re - 0.205) / 0.022;
