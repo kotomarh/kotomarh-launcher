@@ -1,12 +1,13 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.7 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v1.8 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: dynamic visibility (200 blocks day / 150 night, about 55 near bright light), smooth haze,
 //      rain haze that fades in gradually ~10 seconds after rain starts, heavier haze and dark clouds in a thunderstorm.
 // Water: depth-based teal absorption, natural sky/scene reflections (SSR + procedural sky), wind waves,
-//        rain droplet rings on every water surface, plus underwater fog, caustics, Snell window and sun shafts.
+//        varied rain droplet rings on every water surface (4 rotated layers, per-drop random position/size/speed),
+//        plus underwater fog, caustics, Snell window and sun shafts.
 //        No block IDs or custom terrain shaders: water is found from depthtex0/depthtex1 and surface orientation.
 // Default values must match the BALANCED profile.
 
@@ -239,35 +240,62 @@ vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, fl
 
 #if WATER_EFFECTS
 float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
-// One layer of expanding circular rain rings per grid cell. Adds its slope (normal tilt)
-// and positive crest height; run twice with different cell sizes for a natural pattern.
-void addRipple(vec2 p, float scale, float speed, vec2 seed, float t, inout vec2 slope, inout float crest) {
-    vec2 q = p / scale + seed;
+// One rotated layer of rain droplets. Every grid cell gets its own drop: random position
+// inside the cell, maximum radius, expansion speed, wavelength and strength. A single
+// fixed ring template per cell looked copy-pasted on every block, so four rotated layers
+// with different scales overlap to break the grid. density hides most drops in drizzle
+// and lets them all appear in steady rain or a thunderstorm.
+void addRipple(vec2 p, float scale, float angle, float speed, vec2 seed, float t, float density, inout vec2 slope, inout float crest) {
+    float cs = cos(angle);
+    float sn = sin(angle);
+    vec2 pr = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+    vec2 q = pr / scale + seed;
     vec2 id = floor(q);
     vec2 f = fract(q);
-    vec2 center = vec2(hash21(id + vec2(11.3, 4.7)), hash21(id + vec2(37.1, 81.3)));
-    center = 0.40 + 0.20 * center;
-    float phase = fract(t * speed + hash21(id + vec2(5.2, 17.9)));
-    float radius = phase * 0.22;
+
+    float h0 = hash21(id + vec2(11.3, 4.7));
+    float h1 = hash21(id + vec2(37.1, 81.3));
+    float h2 = hash21(id + vec2(5.2, 17.9));
+    float h3 = hash21(id + vec2(23.9, 61.4));
+    float h4 = hash21(id + vec2(43.7, 9.2));
+    float h5 = hash21(id + vec2(71.3, 29.6));
+    float h6 = hash21(id + vec2(53.1, 47.8));
+
+    // Per-drop rain threshold: light rain shows only a few sparse drops.
+    float th = h6 * 0.72;
+    float active = smoothstep(th, th + 0.16, density);
+    if (active <= 0.001) return;
+
+    // Keep each ring inside its cell (no seams), with a different size per drop.
+    float maxR = 0.26 + 0.20 * h2;
+    float margin = maxR + 0.02;
+    vec2 center = vec2(margin + (1.0 - 2.0 * margin) * h0,
+                       margin + (1.0 - 2.0 * margin) * h1);
+
+    float phase = fract(t * speed * (0.70 + 0.60 * h3) + h4);
+    float radius = phase * maxR;
     vec2 d = f - center;
     float dist = length(d);
     float ring = dist - radius;
     float fade = 1.0 - phase;
     fade *= fade;
-    float env = exp(-ring * ring * 60.0) * fade;
-    float k = 26.0;
-    float sn = sin(ring * k);
-    float cs = cos(ring * k);
-    // Radial derivative of env * sin(k * ring).
-    float dh = env * (k * cs - 120.0 * ring * sn);
+    float env = exp(-ring * ring * 45.0) * fade;
+    float k = 20.0 + 12.0 * h5;
+    float snW = sin(ring * k);
+    float csW = cos(ring * k);
+    // Radial derivative of env * sin(k * ring), with per-drop strength.
+    float amp = active * (0.70 + 0.60 * h5);
+    float dh = env * (k * csW - 90.0 * ring * snW) * amp;
     vec2 dir = d / max(dist, 0.0001);
-    slope += dir * dh * (0.012 / scale);
-    crest += max(sn, 0.0) * env;
+    // Slope in rotated cell space -> back to world XZ by the inverse rotation.
+    vec2 worldDir = vec2(cs * dir.x + sn * dir.y, -sn * dir.x + cs * dir.y);
+    slope += worldDir * dh * (0.014 / scale);
+    crest += max(snW, 0.0) * env * active * (0.65 + 0.55 * h5);
 }
 
 // Two moving caustic webs: the bright lines trace where the warped sine products cross zero.
@@ -425,14 +453,20 @@ void main() {
         slope += vec2(2.63, -1.97) * cos(ph3) * (0.008 * wind);
 
         // Ripples react to rainStrength directly, so they start with the first drops (not delayed like fog).
-        float rippleAmt = smoothstep(0.02, 0.40, rain) * (1.0 + 0.35 * stormDim);
+        // Four rotated grids of different sizes plus per-drop random size/speed/wavelength make
+        // every block and every pond surface look different instead of repeating one ring stamp.
+        float rippleAmt = smoothstep(0.02, 0.30, rain) * (1.0 + 0.30 * stormDim);
+        float rippleDensity = clamp(rippleAmt, 0.0, 1.0);
+        float rippleGain = min(rippleAmt, 1.15);
         float rippleCrest = 0.0;
-        if (rippleAmt > 0.001) {
+        if (rippleDensity > 0.001) {
             vec2 rippleSlope = vec2(0.0);
-            addRipple(wpos.xz, 1.5, 0.85, vec2(0.0, 0.0), waveT, rippleSlope, rippleCrest);
-            addRipple(wpos.xz, 2.3, 0.65, vec2(13.7, 7.1), waveT, rippleSlope, rippleCrest);
-            slope += rippleSlope * rippleAmt;
-            rippleCrest *= rippleAmt;
+            addRipple(wpos.xz, 0.75, 0.37, 1.10, vec2(0.0, 0.0), waveT, rippleDensity, rippleSlope, rippleCrest);
+            addRipple(wpos.xz, 1.35, 1.13, 0.88, vec2(13.7, 7.1), waveT, rippleDensity, rippleSlope, rippleCrest);
+            addRipple(wpos.xz, 2.30, 2.21, 0.68, vec2(31.4, 19.8), waveT, rippleDensity, rippleSlope, rippleCrest);
+            addRipple(wpos.xz, 3.80, 0.79, 0.50, vec2(57.2, 43.6), waveT, rippleDensity, rippleSlope, rippleCrest);
+            slope += rippleSlope * rippleGain;
+            rippleCrest *= rippleGain;
         }
         vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
 
