@@ -21,6 +21,11 @@ const DIRS = { shader: 'shaderpacks', resourcepack: 'resourcepacks' };
 const KIND_LABEL = { shader: 'шейдер-пак', resourcepack: 'ресурс-пак' };
 const IDENTIFY_TTL = 20000;
 
+// Встроенный лёгкий шейдер-пак (лежит в src/main/assets, внутри app.asar)
+const BUILTIN_SHADER_VERSION = '1.0';
+const BUILTIN_SHADER_FILE = 'Kotomarh Shaders.zip';
+const BUILTIN_SHADER_PATH = path.join(__dirname, '..', 'assets', BUILTIN_SHADER_FILE);
+
 // Формат ресурс-паков (pack_format) по версиям Minecraft
 const RP_FORMATS = {
   '1.20.1': 15, '1.20.2': 18, '1.20.3': 22, '1.20.4': 22, '1.20.5': 32, '1.20.6': 32,
@@ -964,6 +969,33 @@ async function togglePack(kind, fileName) {
   return { ok: true, fileName: toName, enabled: !toName.endsWith('.disabled'), realName };
 }
 
+/** Информация о встроенном шейдер-паке Kotomarh Shaders. */
+function builtinShaderInfo() {
+  let available = false;
+  let size = 0;
+  let profiles = [];
+  try {
+    const st = fs.statSync(BUILTIN_SHADER_PATH);
+    available = st.isFile();
+    size = available ? st.size : 0;
+    if (available) {
+      const meta = parsePack('shader', BUILTIN_SHADER_PATH, BUILTIN_SHADER_FILE);
+      if (meta.valid && Array.isArray(meta.profiles) && meta.profiles.length) profiles = meta.profiles;
+    }
+  } catch {}
+  if (!profiles.length) profiles = ['Максимум FPS', 'Баланс', 'Красиво'];
+  return {
+    available,
+    fileName: BUILTIN_SHADER_FILE,
+    version: BUILTIN_SHADER_VERSION,
+    size,
+    title: 'Kotomarh Shaders',
+    profiles,
+    description: 'Объёмные облака, мягкие тени и лёгкий туман вдали. Профили: Максимум FPS, Баланс, Красиво.',
+    note: 'Один универсальный zip для Iris и OptiFine на старых и новых версиях Minecraft. Установите в сборку одной кнопкой или скачайте файл и положите его в shaderpacks.',
+  };
+}
+
 /** Ищет установленный пак по имени файла / slug / projectId / названию. */
 function findInstalled(kind, ref) {
   kind = normKind(kind);
@@ -984,6 +1016,10 @@ function findInstalled(kind, ref) {
 module.exports = {
   DIRS,
   KIND_LABEL,
+  BUILTIN_SHADER_VERSION,
+  BUILTIN_SHADER_FILE,
+  BUILTIN_SHADER_PATH,
+  builtinShaderInfo,
   normKind,
   packsDir,
   loadState,

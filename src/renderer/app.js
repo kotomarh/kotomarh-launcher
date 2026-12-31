@@ -81,6 +81,7 @@ const state = {
     shader: { data: null, filter: '' },
     resourcepack: { data: null, filter: '' },
   },
+  shaderBuiltin: { info: null, installBusy: false, downloadBusy: false },
   boost: null,
   boostRefreshing: false,
   boostRefreshAgain: false,
@@ -3522,6 +3523,102 @@ async function loadPacks(kind) {
     }
   }
   renderPacks(kind);
+  if (kind === 'shader' && !state.shaderBuiltin.info) await loadShaderBuiltin();
+}
+
+/* ---------- Встроенный шейдер-пак Kotomarh Shaders ---------- */
+
+function renderShaderBuiltin() {
+  const st = state.shaderBuiltin;
+  const info = st.info;
+  const hint = $('#shaderBuiltinHint');
+  const installBtn = $('#btnShaderInstallBuiltin');
+  const downloadBtn = $('#btnShaderDownloadBuiltin');
+  const installText = $('#btnShaderInstallBuiltinText');
+  const downloadText = $('#btnShaderDownloadBuiltinText');
+  const unavailable = !info || info.available === false;
+  if (hint) {
+    if (info && info.available === false) {
+      hint.textContent = 'Встроенный шейдер-пак не найден — переустановите лаунчер или обновитесь до новой версии.';
+    } else if (info) {
+      const kb = info.size ? ' · ' + fmtBytes(info.size) : '';
+      const prof = Array.isArray(info.profiles) && info.profiles.length ? ' · профили: ' + info.profiles.join(', ') : '';
+      hint.textContent = `Файл: ${info.fileName}${info.version ? ' · v' + info.version : ''}${kb}${prof} · уже встроен в лаунчер`;
+    }
+  }
+  if (installBtn) installBtn.disabled = unavailable || !!st.installBusy;
+  if (downloadBtn) downloadBtn.disabled = unavailable || !!st.downloadBusy;
+  if (installText) installText.textContent = st.installBusy ? 'Устанавливаю…' : 'Установить и включить';
+  if (downloadText) downloadText.textContent = st.downloadBusy ? 'Сохраняю…' : 'Скачать .zip';
+}
+
+async function loadShaderBuiltin() {
+  try {
+    const info = await api.packs.builtinShaderInfo();
+    state.shaderBuiltin.info = info;
+  } catch (e) {
+    state.shaderBuiltin.info = { available: false, error: e.message };
+  }
+  renderShaderBuiltin();
+}
+
+async function installBuiltinShader() {
+  const st = state.shaderBuiltin;
+  if (st.installBusy) return;
+  st.installBusy = true;
+  const btn = $('#btnShaderInstallBuiltin');
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner dark"></span><span>Устанавливаю…</span>'; }
+  try {
+    const res = await api.packs.installBuiltinShader();
+    if (!res || !res.ok) {
+      const reason = (res && res.report && res.report.reason) || 'Не удалось установить встроенный шейдер-пак';
+      toast(reason, 'error', 7500);
+    } else {
+      const report = res.report || {};
+      const name = report.name || 'Kotomarh Shaders';
+      const installedNote = report.status === 'unchanged' ? 'уже был установлен' : 'установлен';
+      if (res.activated) toast(`Шейдер «${name}» ${installedNote} и включён`, 'success', 5200);
+      else toast(`Шейдер «${name}» ${installedNote}, но включить его не удалось${res.activateError ? ': ' + res.activateError : ''}`, 'warn', 8000);
+      if (res.iris) {
+        if (res.iris.installed) toast(`Iris установлен${res.iris.version ? ': ' + res.iris.version : ''}`, 'success', 4600);
+        else if (res.iris.error) toast(`Iris не установлен: ${res.iris.error}`, 'warn', 7500);
+        else if (res.iris.enabledNow) toast('Iris был выключен в mods — включён', 'success', 4600);
+        if (res.iris.warnings && res.iris.warnings.length) toast(res.iris.warnings.join('\n'), 'warn', 6000);
+      }
+    }
+  } catch (e) {
+    toast('Не удалось установить шейдер: ' + (e && e.message ? e.message : e), 'error', 8500);
+  } finally {
+    st.installBusy = false;
+    if (btn && btn.isConnected) btn.innerHTML = old;
+    await loadMods();
+    await loadPacks('shader');
+    renderShaderBuiltin();
+    scheduleBoostRefresh();
+  }
+}
+
+async function downloadBuiltinShader() {
+  const st = state.shaderBuiltin;
+  if (st.downloadBusy) return;
+  const btn = $('#btnShaderDownloadBuiltin');
+  if (btn && btn.disabled) return;
+  st.downloadBusy = true;
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner dark"></span><span>Сохраняю…</span>'; }
+  try {
+    const res = await api.packs.exportBuiltinShader();
+    if (res && !res.canceled) {
+      toast(`Шейдер-пак сохранён: ${res.path}\nПоложите ${res.fileName || 'Kotomarh Shaders.zip'} в папку shaderpacks своей сборки — или отправьте друзьям.`, 'success', 10000);
+    }
+  } catch (e) {
+    toast('Не удалось скачать шейдер-пак: ' + (e && e.message ? e.message : e), 'error', 8500);
+  } finally {
+    st.downloadBusy = false;
+    if (btn) btn.innerHTML = old;
+    renderShaderBuiltin();
+  }
 }
 
 async function activatePackWithToast(kind, fileName, displayName, verb) {
@@ -3722,6 +3819,9 @@ function bindPacks(kind) {
   });
 
   if (kind === 'shader') {
+    on('#btnShaderInstallBuiltin', 'click', () => installBuiltinShader());
+    on('#btnShaderDownloadBuiltin', 'click', () => downloadBuiltinShader());
+
     on('#btnInstallIris', 'click', async () => {
       const btn = $('#btnInstallIris');
       const old = btn.innerHTML;

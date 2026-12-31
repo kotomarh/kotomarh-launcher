@@ -567,6 +567,63 @@ function registerIpc() {
 
   ipcMain.handle('packs:irisStatus', wrap(async () => irisStatus()));
   ipcMain.handle('packs:ensureIris', wrap(async () => catalog.ensureIris()));
+  ipcMain.handle('packs:builtinShaderInfo', wrap(async () => packs.builtinShaderInfo()));
+  ipcMain.handle('packs:installBuiltinShader', wrap(async () => {
+    if (!fs.existsSync(packs.BUILTIN_SHADER_PATH)) {
+      throw new Error('Встроенный шейдер-пак Kotomarh Shaders не найден — переустановите лаунчер или обновитесь');
+    }
+    const info = packs.builtinShaderInfo();
+    const report = await packs.importFile(packs.BUILTIN_SHADER_PATH, {
+      kind: 'shader',
+      fileName: info.fileName,
+      title: info.title,
+      description: info.description,
+      source: 'builtin',
+    });
+    if (!report || report.status === 'error' || report.status === 'skipped') {
+      return { ok: false, report, iris: null, activated: false, file: '' };
+    }
+    let iris = null;
+    try { iris = await catalog.ensureIris(); } catch (e) { iris = { installed: false, already: false, error: e.message }; }
+    let file = report.file || info.fileName;
+    if (/\.disabled$/i.test(file)) {
+      try {
+        const t = await packs.togglePack('shader', file);
+        if (t && t.fileName) file = t.fileName;
+      } catch {}
+    }
+    let activated = false;
+    let activateError = '';
+    try {
+      const r = packs.setActiveShader(file);
+      activated = !!r.active;
+    } catch (e) {
+      activateError = e.message;
+    }
+    return { ok: true, report, iris, activated, activateError, file };
+  }));
+  ipcMain.handle('packs:exportBuiltinShader', wrap(async () => {
+    if (!fs.existsSync(packs.BUILTIN_SHADER_PATH)) {
+      throw new Error('Встроенный шейдер-пак Kotomarh Shaders не найден в файлах лаунчера');
+    }
+    const info = packs.builtinShaderInfo();
+    let downloads = '';
+    try { downloads = app.getPath('downloads'); } catch {}
+    let fallbackDir = '';
+    try { fallbackDir = app.getPath('documents'); } catch {}
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Скачать Kotomarh Shaders (Iris / OptiFine)',
+      defaultPath: path.join(downloads || fallbackDir || '', info.fileName),
+      filters: [{ name: 'Шейдер-пак Minecraft (.zip)', extensions: ['zip'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    let dest = res.filePath;
+    if (!/\.zip$/i.test(dest)) dest += '.zip';
+    fs.copyFileSync(packs.BUILTIN_SHADER_PATH, dest);
+    let size = info.size;
+    try { size = fs.statSync(dest).size; } catch {}
+    return { canceled: false, path: dest, fileName: info.fileName, version: info.version, size };
+  }));
 
   // ---------- Многопоток ----------
   ipcMain.handle('boost:status', wrap(async () => boost.boostStatus()));

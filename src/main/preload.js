@@ -97,6 +97,9 @@ contextBridge.exposeInMainWorld('api', {
     deactivate: (kind, fileName) => invoke('packs:deactivate', kind, fileName),
     irisStatus: () => invoke('packs:irisStatus'),
     ensureIris: () => invoke('packs:ensureIris'),
+    builtinShaderInfo: () => invoke('packs:builtinShaderInfo'),
+    installBuiltinShader: () => invoke('packs:installBuiltinShader'),
+    exportBuiltinShader: () => invoke('packs:exportBuiltinShader'),
   },
   boost: {
     status: () => invoke('boost:status'),
