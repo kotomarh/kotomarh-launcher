@@ -1,7 +1,7 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.3 - lightweight effects for low-end PCs =====
-// Volumetric clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, sky pixels only.
+// ===== Kotomarh Shaders v1.4 - lightweight effects for low-end PCs =====
+// Volumetric clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: exponential distance haze, soft and without god rays.
 // Default values must match the BALANCED profile.
@@ -128,14 +128,23 @@ float cloudDensity(vec3 p) {
     return smoothstep(0.54, 0.74, shape);
 }
 
-vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset) {
-    if (abs(rd.y) < 0.0005) return vec4(0.0);
-    float tA = (CLOUD_BASE - ro.y) / rd.y;
-    float tB = (CLOUD_TOP - ro.y) / rd.y;
-    float t0 = max(min(tA, tB), 0.0);
-    if (t0 >= CLOUD_FAR) return vec4(0.0);
-    // March a bounded 300-block segment of the layer in 32 small steps: no visible slices.
-    float t1 = min(max(tA, tB), t0 + CLOUD_MARCH);
+vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, float maxT) {
+    float t0;
+    float tExit;
+    if (abs(rd.y) < 0.0005) {
+        // Horizontal ray: inside the layer it stays in the slab for the whole march.
+        if (ro.y <= CLOUD_BASE || ro.y >= CLOUD_TOP) return vec4(0.0);
+        t0 = 0.0;
+        tExit = CLOUD_MARCH;
+    } else {
+        float tA = (CLOUD_BASE - ro.y) / rd.y;
+        float tB = (CLOUD_TOP - ro.y) / rd.y;
+        t0 = max(min(tA, tB), 0.0);
+        tExit = max(tA, tB);
+    }
+    if (t0 >= CLOUD_FAR || t0 >= maxT) return vec4(0.0);
+    // March a bounded 300-block segment of the layer in 32 small steps, stopping at terrain.
+    float t1 = min(min(tExit, t0 + CLOUD_MARCH), maxT);
     if (t1 <= t0) return vec4(0.0);
 
     vec3 sunCol = mix(vec3(0.30, 0.35, 0.48), vec3(1.00, 0.97, 0.90), day);
@@ -190,18 +199,14 @@ void main() {
     vec3 fogTint = mix(fogColor, vec3(1.00, 0.60, 0.38), sunset * 0.40);
     fogTint = mix(fogTint * 0.55, fogTint, day);
 
+    vec3 rd = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
+    float sceneDist = sky ? 100000.0 : length(viewPos.xyz);
+
     if (sky) {
-        vec3 rd = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
 #if DISTANCE_FOG
         if (isEyeInWater == 0) {
             float horizon = 1.0 - smoothstep(-0.02, 0.30, rd.y);
             color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * 0.40 * FOG_STRENGTH);
-        }
-#endif
-#if VOLUMETRIC_CLOUDS
-        if (isEyeInWater == 0 && abs(rd.y) > 0.01) {
-            vec4 cl = volumetricClouds(cameraPosition, rd, sunDirWorld, day, sunset);
-            color = mix(color, cl.rgb, cl.a);
         }
 #endif
     } else {
@@ -216,12 +221,20 @@ void main() {
 #endif
 #if DISTANCE_FOG
         if (isEyeInWater == 0) {
-            float dist = length(viewPos.xyz);
-            float fogAmt = (1.0 - exp(-dist * 0.0022)) * FOG_STRENGTH;
+            float fogAmt = (1.0 - exp(-sceneDist * 0.0022)) * FOG_STRENGTH;
             color = mix(color, fogTint, clamp(fogAmt, 0.0, 0.80));
         }
 #endif
     }
+
+#if VOLUMETRIC_CLOUDS
+    // Clouds are composited on every pixel, not only on sky: when flying at cloud height
+    // they must cover the terrain below and wrap the camera in white inside a cloud.
+    if (isEyeInWater == 0) {
+        vec4 cl = volumetricClouds(cameraPosition, rd, sunDirWorld, day, sunset, sceneDist);
+        color = mix(color, cl.rgb, cl.a);
+    }
+#endif
 
     /* DRAWBUFFERS:0 */
     gl_FragData[0] = vec4(clamp(color, 0.0, 1.0), 1.0);
