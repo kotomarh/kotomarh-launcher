@@ -202,7 +202,7 @@ async function lookupNick(nick) {
 function library() {
   const lib = loadLibrary();
   const items = lib.items.map(viewItem).filter(Boolean);
-  return { items, applied: lib.applied, csl: cslStatus(), dir: skinsDir(), nick: currentNick() };
+  return { items, applied: lib.applied, csl: cslStatus(), dir: skinsDir(), nick: currentNick(), mod: modInfo() };
 }
 
 async function generate(opts = {}) {
@@ -499,8 +499,27 @@ function removeLocalApplied(lib, versionId) {
   } catch {}
 }
 
-const BUNDLED_CSL_NAME = 'CustomSkinLoader_Universal-15.2.jar';
+const BUNDLED_CSL_VERSION = '15.2';
+const BUNDLED_CSL_NAME = `CustomSkinLoader_Universal-${BUNDLED_CSL_VERSION}.jar`;
 const BUNDLED_CSL_PATH = path.join(__dirname, '..', 'assets', BUNDLED_CSL_NAME);
+
+function modInfo() {
+  let available = false;
+  let size = 0;
+  try {
+    const st = fs.statSync(BUNDLED_CSL_PATH);
+    available = st.isFile();
+    size = st.size;
+  } catch {}
+  return {
+    available,
+    fileName: BUNDLED_CSL_NAME,
+    version: BUNDLED_CSL_VERSION,
+    size,
+    title: 'CustomSkinLoader Universal',
+    note: 'Один универсальный jar для всех версий и загрузчиков: Forge, Fabric, NeoForge, включая старые сборки вроде 1.12.2. Нужен каждому игроку, чтобы все видели скины друг друга.',
+  };
+}
 
 async function ensureMod(versionId) {
   const m = findCslMod(versionId);
@@ -628,6 +647,9 @@ module.exports = {
   CSL_PROJECT_ID,
   CSL_SLUG,
   BUNDLED_CSL_PATH,
+  BUNDLED_CSL_NAME,
+  BUNDLED_CSL_VERSION,
+  modInfo,
   NICK_RE,
   skinsDir,
   libraryFile,

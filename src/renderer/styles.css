@@ -1735,6 +1735,23 @@ html.win-inactive .skin3d-spin { animation-play-state: paused; }
 .skin-catalog-open { flex-shrink: 0; pointer-events: none; }
 .skin-catalog-open .ic { width: 15px; height: 15px; }
 
+/* Карточка мода CustomSkinLoader — скачать для всех версий */
+.card.pad.skins-mod-card { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 16px 18px; margin: 16px 0; }
+.skins-mod-ico { display: inline-flex; align-items: center; justify-content: center; width: 50px; height: 50px; border-radius: 14px; flex-shrink: 0; background: rgba(var(--accent-rgb), 0.14); border: 1px solid rgba(var(--accent-rgb), 0.26); color: var(--accent-text); }
+.skins-mod-ico .ic { width: 25px; height: 25px; }
+.skins-mod-info { flex: 1; min-width: 260px; display: flex; flex-direction: column; gap: 5px; }
+.skins-mod-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.skins-mod-title b { font-size: 15.5px; }
+.skins-mod-desc { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 780px; }
+.skins-mod-desc code { font-family: var(--mono); font-size: 11.5px; padding: 1px 5px; border-radius: 5px; background: rgba(255, 255, 255, 0.07); color: var(--text); }
+.skins-mod-card .field-hint { margin: 0; font-size: 11.5px; color: var(--muted-2); }
+.skins-mod-actions { display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; min-width: 212px; }
+.skins-mod-actions .btn { justify-content: center; }
+@media (max-width: 860px) {
+  .skins-mod-actions { flex-direction: row; flex-wrap: wrap; width: 100%; min-width: 0; }
+  .skins-mod-actions .btn { flex: 1 1 180px; }
+}
+
 /* Выдвижная панель каталога */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 220; display: flex; align-items: flex-end; justify-content: center; background: rgba(3, 6, 11, 0.66); backdrop-filter: blur(3px); padding: 0; animation: sheetFade 0.18s ease; }
 .sheet-backdrop.hidden { display: none; }

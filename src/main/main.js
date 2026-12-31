@@ -628,6 +628,26 @@ function registerIpc() {
   ipcMain.handle('skins:clearApplied', wrap(async () => skins.clearApplied()));
   ipcMain.handle('skins:remove', wrap(async (id) => skins.removeSkin(id)));
   ipcMain.handle('skins:ensureMod', wrap(async () => skins.ensureMod()));
+  ipcMain.handle('skins:exportMod', wrap(async () => {
+    if (!fs.existsSync(skins.BUNDLED_CSL_PATH)) throw new Error('Встроенный мод CustomSkinLoader не найден в файлах лаунчера');
+    const info = skins.modInfo();
+    let downloads = '';
+    try { downloads = app.getPath('downloads'); } catch {}
+    let fallbackDir = '';
+    try { fallbackDir = app.getPath('documents'); } catch {}
+    const res = await dialog.showSaveDialog(win, {
+      title: 'Скачать мод CustomSkinLoader (все версии)',
+      defaultPath: path.join(downloads || fallbackDir || '', info.fileName),
+      filters: [{ name: 'Мод Minecraft (.jar)', extensions: ['jar'] }],
+    });
+    if (res.canceled || !res.filePath) return { canceled: true };
+    let dest = res.filePath;
+    if (!/\.jar$/i.test(dest)) dest += '.jar';
+    fs.copyFileSync(skins.BUNDLED_CSL_PATH, dest);
+    let size = info.size;
+    try { size = fs.statSync(dest).size; } catch {}
+    return { canceled: false, path: dest, fileName: info.fileName, version: info.version, size };
+  }));
 
   // ---------- Профиль и аватарка ----------
   ipcMain.handle('profile:get', wrap(async () => profile.getProfileSync()));

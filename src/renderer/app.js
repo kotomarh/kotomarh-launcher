@@ -91,7 +91,7 @@ const state = {
   skins: {
     library: null, selectedId: null, busy: false, loading: false, previewItem: null,
     catalog: { category: 'new', page: 1, query: '', items: [], loading: false, hasMore: false, loaded: false, seq: 0, error: '', busy: null },
-    sheetOpen: false, genOpen: false, urlBusy: false, exportBusy: false, angle3d: 0, dragging3d: false,
+    sheetOpen: false, genOpen: false, urlBusy: false, exportBusy: false, modBusy: false, modInstallBusy: false, angle3d: 0, dragging3d: false,
   },
   social: {
     data: null, loading: false, busy: false, chatOpen: false, chatWith: null, messages: [],
@@ -8831,6 +8831,20 @@ function renderSkins() {
       (cslOk ? '' : `<button class="btn btn-primary btn-sm" id="btnEnsureCsl">${icon('download')}${csl.disabled ? 'Включить CustomSkinLoader' : 'Установить CustomSkinLoader'}</button>`);
   }
 
+  // Карточка мода CustomSkinLoader — скачать для всех версий
+  const mod = lib.mod || null;
+  const modBtn = $('#btnSkinDownloadMod');
+  if (modBtn) modBtn.disabled = !!state.skins.modBusy || !!(mod && mod.available === false);
+  const modHint = $('#skinsModHint');
+  if (modHint && mod) {
+    if (mod.available === false) {
+      modHint.textContent = 'Встроенный файл мода не найден — переустановите лаунчер или обновитесь.';
+    } else {
+      const kb = mod.size ? ' · ' + fmtBytes(mod.size) : '';
+      modHint.textContent = `Файл: ${mod.fileName}${mod.version ? ' · v' + mod.version : ''}${kb} · уже встроен в лаунчер`;
+    }
+  }
+
   // Подпись и кнопки предпросмотра
   const label = $('#skinsPreviewLabel');
   const pv = state.skins.previewItem;
@@ -9061,8 +9075,14 @@ async function removeSkinFromLibrary(id, name) {
 }
 
 async function ensureSkinMod() {
-  const btn = $('#btnEnsureCsl');
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner dark"></span>Устанавливаю…'; }
+  if (state.skins.modInstallBusy) return;
+  state.skins.modInstallBusy = true;
+  const ensureBtn = $('#btnEnsureCsl');
+  const installBtn = $('#btnSkinInstallMod');
+  const oldEnsure = ensureBtn ? ensureBtn.innerHTML : '';
+  const oldInstall = installBtn ? installBtn.innerHTML : '';
+  if (ensureBtn) { ensureBtn.disabled = true; ensureBtn.innerHTML = '<span class="spinner dark"></span>Устанавливаю…'; }
+  if (installBtn) { installBtn.disabled = true; installBtn.innerHTML = '<span class="spinner dark"></span>Устанавливаю…'; }
   try {
     const res = await api.skins.ensureMod();
     if (res.installed) toast(`CustomSkinLoader готов${res.fileName ? ': ' + res.fileName : ''}${res.version ? ' ' + res.version : ''}${res.bundled ? ' (встроен в лаунчер)' : ''}. При запуске игры он проверится автоматически.`, 'success', 5200);
@@ -9073,6 +9093,10 @@ async function ensureSkinMod() {
   } catch (e) {
     toast('Не удалось установить CustomSkinLoader: ' + e.message, 'error', 8500);
     await loadSkins();
+  } finally {
+    state.skins.modInstallBusy = false;
+    if (ensureBtn && ensureBtn.isConnected) { ensureBtn.innerHTML = oldEnsure; ensureBtn.disabled = false; }
+    if (installBtn && installBtn.isConnected) { installBtn.innerHTML = oldInstall; installBtn.disabled = false; }
   }
 }
 
@@ -9091,6 +9115,33 @@ async function tryFriendSkin(nick) {
     toast(e.message, 'error', 7500);
   } finally {
     state.skins.busy = false;
+  }
+}
+
+/* ----- Скачивание мода CustomSkinLoader (для всех версий) ----- */
+
+async function downloadSkinMod() {
+  if (state.skins.modBusy) return;
+  const btn = $('#btnSkinDownloadMod');
+  if (btn && btn.disabled) return;
+  state.skins.modBusy = true;
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner dark"></span>Сохраняю…'; }
+  try {
+    const res = await api.skins.exportMod();
+    if (res && !res.canceled) {
+      const file = res.fileName || 'CustomSkinLoader_Universal-15.2.jar';
+      toast(`Мод сохранён: ${res.path}\nПоложите ${file} в папку mods своей сборки — и отправьте его друзьям, чтобы все видели скины друг друга.`, 'success', 10000);
+    }
+  } catch (e) {
+    toast('Не удалось скачать мод: ' + (e && e.message ? e.message : e), 'error', 8500);
+  } finally {
+    state.skins.modBusy = false;
+    if (btn) {
+      btn.innerHTML = old;
+      const mod = state.skins.library && state.skins.library.mod;
+      btn.disabled = !!(mod && mod.available === false);
+    }
   }
 }
 
@@ -9357,6 +9408,8 @@ function bindSkins() {
   });
 
   on('#page-skins', 'click', (e) => {
+    if (e.target.closest('#btnSkinDownloadMod')) { downloadSkinMod(); return; }
+    if (e.target.closest('#btnSkinInstallMod')) { ensureSkinMod(); return; }
     if (e.target.closest('#btnEnsureCsl')) { ensureSkinMod(); return; }
     if (e.target.closest('#btnSkinClear')) { clearAppliedSkin(); }
   });

@@ -121,6 +121,7 @@ contextBridge.exposeInMainWorld('api', {
     clearApplied: () => invoke('skins:clearApplied'),
     remove: (id) => invoke('skins:remove', id),
     ensureMod: () => invoke('skins:ensureMod'),
+    exportMod: () => invoke('skins:exportMod'),
   },
   friends: {
     list: () => invoke('friends:list'),
