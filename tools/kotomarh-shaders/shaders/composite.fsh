@@ -1,7 +1,7 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.1 - lightweight effects for low-end PCs =====
-// Volumetric clouds: 3 steps per layer + cheap noise, sky pixels only.
+// ===== Kotomarh Shaders v1.2 - lightweight effects for low-end PCs =====
+// Volumetric clouds: 3D noise, 8-step ray march with sun self-shadowing, sky pixels only.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: exponential distance haze, soft and without god rays.
 // Default values must match the BALANCED profile.
@@ -14,7 +14,14 @@
 #define DISTANCE_FOG 1 // [0 1]
 #define FOG_STRENGTH 0.42 // [0.00 0.15 0.30 0.42 0.55 0.70]
 #define COLOR_GRADE 1 // [0 1]
-#define CLOUD_STEPS 3
+#define CLOUD_STEPS 8
+
+// Cloud layer: world Y range and ray march range in blocks.
+const float CLOUD_BASE = 180.0;
+const float CLOUD_TOP = 226.0;
+const float CLOUD_THICK = 46.0;
+const float CLOUD_FAR = 520.0;
+const float CLOUD_EXTINCTION = 0.075;
 
 uniform sampler2D gcolor;
 uniform sampler2D depthtex0;
@@ -78,71 +85,87 @@ float getShadow(vec3 playerPos) {
 #endif
 
 #if VOLUMETRIC_CLOUDS
-float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+float hash31(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
 }
 
-float noise2(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+float noise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, u.x);
+    float nx10 = mix(n010, n110, u.x);
+    float nx01 = mix(n001, n101, u.x);
+    float nx11 = mix(n011, n111, u.x);
+    return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
 }
 
-float cloudField(vec2 p, float t) {
-    vec2 wind = vec2(t * 0.006, t * 0.002);
-    return noise2(p * 0.014 + wind);
+// True 3D density field: rounded top, eroded base and soft edges, drifting with wind.
+float cloudDensity(vec3 p) {
+    float h = (p.y - CLOUD_BASE) / CLOUD_THICK;
+    if (h <= 0.0 || h >= 1.0) return 0.0;
+    vec3 q = p * vec3(0.018, 0.062, 0.018);
+    q += vec3(frameTimeCounter * 0.006, 0.0, frameTimeCounter * 0.002);
+    float n = noise3(q);
+    float bottomBias = -0.28 * (1.0 - smoothstep(0.0, 0.30, h));
+    float topBias = -0.40 * smoothstep(0.35, 1.0, h);
+    float dens = smoothstep(0.46, 0.68, n + bottomBias + topBias);
+    return dens * smoothstep(0.0, 0.04, h);
 }
 
 vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset) {
-    float base = 190.0;
-    float thick = 26.0;
-    float ta = (base - ro.y) / rd.y;
-    float tb = (base + thick - ro.y) / rd.y;
-    float t0 = max(min(ta, tb), 0.0);
-    float t1 = min(max(ta, tb), 1400.0);
+    if (abs(rd.y) < 0.0005) return vec4(0.0);
+    float tA = (CLOUD_BASE - ro.y) / rd.y;
+    float tB = (CLOUD_TOP - ro.y) / rd.y;
+    float t0 = max(min(tA, tB), 0.0);
+    float t1 = min(max(tA, tB), CLOUD_FAR);
     if (t1 <= t0) return vec4(0.0);
-
-    vec2 sunXZ = sunDir.xz;
-    float sunLen = max(length(sunXZ), 0.001);
-    sunXZ /= sunLen;
-
-    float densitySum = 0.0;
-    float lightSum = 0.0;
-    for (int i = 0; i < CLOUD_STEPS; i++) {
-        float f = (float(i) + 0.5) / float(CLOUD_STEPS);
-        float t = mix(t0, t1, f);
-        vec3 p = ro + rd * t;
-        float n = cloudField(p.xz, frameTimeCounter);
-        float d = smoothstep(0.48, 0.72, n);
-        if (d > 0.001) {
-            float nLit = cloudField(p.xz + sunXZ * 18.0, frameTimeCounter);
-            float lit = clamp(0.55 + (n - nLit) * 2.6, 0.12, 1.0);
-            densitySum += d;
-            lightSum += d * lit;
-        }
-    }
-    float density = densitySum / float(CLOUD_STEPS);
-    if (density < 0.002) return vec4(0.0);
-    float lit = densitySum > 0.0001 ? lightSum / densitySum : 0.5;
 
     vec3 sunCol = mix(vec3(0.32, 0.37, 0.50), vec3(1.00, 0.96, 0.88), day);
     sunCol = mix(sunCol, vec3(1.00, 0.62, 0.38), sunset * 0.65);
     vec3 shadeCol = mix(vec3(0.09, 0.11, 0.17), vec3(0.60, 0.67, 0.79), day);
     shadeCol = mix(shadeCol, vec3(0.55, 0.42, 0.48), sunset * 0.45);
-    vec3 cloudCol = mix(shadeCol, sunCol, clamp(lit * 1.12, 0.0, 1.0));
+    vec3 lightDir = normalize(sunDir + vec3(0.0, 0.25, 0.0));
 
-    float avgT = mix(t0, t1, 0.5);
-    float fade = exp(-avgT * 0.00055);
+    float span = t1 - t0;
+    float trans = 1.0;
+    vec3 scatter = vec3(0.0);
+    for (int i = 0; i < CLOUD_STEPS; i++) {
+        // Quadratic spacing: dense samples near the camera (important when inside a cloud),
+        // sparse samples far away. Segment length weights match the sample spacing.
+        float u = (float(i) + 0.5) / float(CLOUD_STEPS);
+        float t = t0 + span * u * u;
+        float dt = span * (2.0 * float(i) + 1.0) / (float(CLOUD_STEPS) * float(CLOUD_STEPS));
+        vec3 p = ro + rd * t;
+        float dens = cloudDensity(p);
+        if (dens > 0.002) {
+            float densSun = cloudDensity(p + lightDir * 18.0);
+            float lit = clamp(0.56 + (dens - densSun) * 1.9, 0.10, 1.0);
+            float h = clamp((p.y - CLOUD_BASE) / CLOUD_THICK, 0.0, 1.0);
+            lit *= mix(0.66, 1.0, smoothstep(0.10, 0.85, h));
+            vec3 cloudCol = mix(shadeCol, sunCol, clamp(lit * 1.15, 0.0, 1.0));
+            float a = 1.0 - exp(-dens * dt * CLOUD_EXTINCTION);
+            scatter += trans * a * cloudCol;
+            trans *= 1.0 - a;
+            if (trans < 0.015) break;
+        }
+    }
+    float optical = 1.0 - trans;
+    if (optical < 0.003) return vec4(0.0);
+    float distFade = 1.0 - smoothstep(CLOUD_FAR * 0.65, CLOUD_FAR, t0);
     float horizon = rd.y > 0.0 ? smoothstep(0.0, 0.10, rd.y) : 1.0;
-    float alpha = clamp(density * 1.55, 0.0, 0.92) * horizon * fade * CLOUD_AMOUNT;
-    return vec4(cloudCol, alpha);
+    float alpha = clamp(optical * horizon * distFade * CLOUD_AMOUNT, 0.0, 0.92);
+    return vec4(scatter / max(optical, 0.0001), alpha);
 }
 #endif
 
