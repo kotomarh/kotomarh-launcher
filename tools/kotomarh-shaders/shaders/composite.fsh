@@ -1,7 +1,8 @@
 #version 120
 
-// ===== Kotomarh Shaders v2.0.2 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v2.1.0 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
+// End (The End): no clouds at all; instead a procedural starry sky with a black hole and a glowing accretion disk.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: dynamic visibility (200 blocks day / 150 night, about 55 near bright light), smooth haze,
 //      rain haze that fades in gradually ~10 seconds after rain starts, heavier haze and dark clouds in a thunderstorm.
@@ -21,6 +22,7 @@
 #define FOG_STRENGTH 0.42 // [0.00 0.15 0.30 0.42 0.55 0.70]
 #define COLOR_GRADE 1 // [0 1]
 #define WATER_EFFECTS 1 // [0 1]
+#define END_SKY 1 // [0 1]
 #define CLOUD_STEPS 32
 #define SSR_STEPS 14
 #define SHAFT_STEPS 10
@@ -77,6 +79,11 @@ uniform float near;
 uniform float far;
 uniform float frameTimeCounter;
 uniform int isEyeInWater;
+#if END_SKY
+// Iris-only dimension flags (OptiFine does not define them; guarded by IS_IRIS in main).
+uniform bool hasCeiling;
+uniform bool hasSkylight;
+#endif
 
 varying vec2 texcoord;
 
@@ -237,6 +244,120 @@ vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, fl
     float horizon = rd.y > 0.0 ? smoothstep(0.0, 0.10, rd.y) : 1.0;
     float alpha = clamp(optical * horizon * distFade, 0.0, 0.97);
     return vec4(scatter / max(optical, 0.0001), alpha);
+}
+#endif
+
+#if END_SKY
+// The End sky: a deep black-purple star field with a distant black hole and a glowing accretion
+// disk. Everything is derived from the view direction, so the sky is anchored to the world.
+float endHash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float endHash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+}
+
+float endNoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = endHash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = endHash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = endHash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = endHash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = endHash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = endHash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = endHash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = endHash31(i + vec3(1.0, 1.0, 1.0));
+    return mix(mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+               mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
+}
+
+// One layer of stars on the six faces of a cube wrapped around the sky direction.
+vec3 endStarLayer(vec3 d, float scale, float keep, float starSize, float t, float gain) {
+    vec3 a = abs(d);
+    vec2 uv;
+    float face;
+    if (a.x >= a.y && a.x >= a.z) {
+        uv = vec2(d.y, d.z) / a.x;
+        face = d.x > 0.0 ? 0.0 : 1.0;
+    } else if (a.y >= a.z) {
+        uv = vec2(d.x, d.z) / a.y;
+        face = d.y > 0.0 ? 2.0 : 3.0;
+    } else {
+        uv = vec2(d.x, d.y) / a.z;
+        face = d.z > 0.0 ? 4.0 : 5.0;
+    }
+    float edgeFade = 1.0 - smoothstep(0.86, 1.0, max(abs(uv.x), abs(uv.y)));
+    vec2 p = uv * scale + vec2(face * 13.7, face * 5.3);
+    vec2 id = floor(p);
+    vec2 f = fract(p);
+    float h0 = endHash21(id + vec2(face * 7.1, 3.3));
+    float h1 = endHash21(id + vec2(face * 2.9, 11.7));
+    float h2 = endHash21(id + vec2(face * 5.7, 17.9));
+    float h3 = endHash21(id + vec2(face * 11.3, 8.1));
+    if (h0 > keep) return vec3(0.0);
+    vec2 c = vec2(0.5) + (vec2(h1, h2) - 0.5) * 0.62;
+    float dist = length(f - c);
+    float core = 1.0 - smoothstep(0.0, starSize, dist);
+    float halo = exp(-dist * dist * 26.0) * 0.35;
+    float tw = 0.72 + 0.28 * sin(t * (0.8 + 2.4 * h1) + h2 * 6.2831 + h3 * 4.7);
+    float bright = (0.55 + 0.85 * h3) * gain * tw * (core + halo) * edgeFade;
+    vec3 tint = mix(vec3(0.72, 0.82, 1.00), vec3(1.00, 0.88, 0.72), step(0.70, h3));
+    return tint * bright;
+}
+
+vec3 endSkyColor(vec3 d, float t) {
+    vec3 bhDir = normalize(vec3(0.42, 0.58, 0.70));
+    vec3 bhRight = normalize(cross(vec3(0.0, 1.0, 0.0), bhDir));
+    vec3 bhUp = cross(bhDir, bhRight);
+    vec3 col = vec3(0.004, 0.002, 0.010);
+    float facing = dot(d, bhDir);
+    vec2 p = vec2(0.0);
+    float pr = 1.0;
+    vec3 dStars = d;
+    if (facing > 0.12) {
+        p = vec2(dot(d, bhRight), dot(d, bhUp)) / facing;
+        pr = length(p);
+        // Weak gravitational lensing: stars near the hole are pushed away from its centre.
+        dStars = normalize(d + bhDir * (0.028 / (pr * pr + 0.020)));
+    }
+    col += endStarLayer(dStars, 11.0, 0.50, 0.10, t, 1.00);
+    col += endStarLayer(dStars.yzx, 23.0, 0.40, 0.12, t * 1.3, 0.55);
+    float nb1 = endNoise3(d * 2.6 + vec3(1.7, 0.0, 4.2));
+    float nb2 = endNoise3(d * 5.3 + vec3(8.1, 3.3, 0.0));
+    float nb = smoothstep(0.42, 0.86, nb1);
+    col += mix(vec3(0.030, 0.014, 0.070), vec3(0.012, 0.045, 0.080), nb2) * nb * 0.80;
+    if (facing > 0.12) {
+        float rs = 0.105;
+        // Slightly tilted accretion disk.
+        vec2 rp = vec2(p.x * 0.906 + p.y * 0.423, -p.x * 0.423 + p.y * 0.906);
+        vec2 e = vec2(rp.x, rp.y / 0.30);
+        float re = length(e);
+        float ang = atan(e.y, e.x);
+        float swirl = 0.80 + 0.20 * sin(ang * 3.0 + re * 24.0 - t * 1.6) * sin(ang * 5.0 - re * 11.0 + t * 0.9);
+        float disk = smoothstep(0.14, 0.185, re) * (1.0 - smoothstep(0.30, 0.42, re));
+        float heat = clamp(1.0 - (re - 0.16) / 0.28, 0.0, 1.0);
+        vec3 diskCol = mix(vec3(1.00, 0.32, 0.06), vec3(1.00, 0.86, 0.62), pow(heat, 1.6)) * 1.15;
+        float diskA = clamp(disk * swirl * (0.45 + 0.55 * heat) * 1.25, 0.0, 1.0);
+        float front = 1.0 - smoothstep(-0.035, 0.035, rp.y);
+        float shadow = 1.0 - smoothstep(rs * 0.94, rs * 1.03, pr);
+        // Back half of the disk passes behind the event horizon, the front half crosses in front.
+        col = mix(col, diskCol, diskA * (1.0 - shadow * (1.0 - front)));
+        col = mix(col, vec3(0.0), shadow * (1.0 - front * diskA));
+        // Bright photon ring around the shadow and a soft warm glow outside it.
+        float ringD = (pr - rs * 1.02) / 0.007;
+        float ring = exp(-ringD * ringD);
+        col += vec3(1.00, 0.72, 0.42) * ring * 1.35;
+        float halo = exp(-max(pr - rs, 0.0) * 26.0) * (1.0 - shadow);
+        col += vec3(1.00, 0.50, 0.22) * halo * 0.22;
+    }
+    return col;
 }
 #endif
 
@@ -494,7 +615,11 @@ vec3 underwaterShafts(vec3 rd, vec3 sunDir, float sunVis, float len) {
 }
 
 // Procedural sky/cloud fallback for water reflection rays that miss screen-space geometry.
-vec3 waterSkyReflection(vec3 wpos, vec3 R, vec3 sunDir, float day, float sunset, float rainDim, float stormDim) {
+vec3 waterSkyReflection(vec3 wpos, vec3 R, vec3 sunDir, float day, float sunset, float rainDim, float stormDim, float endDim) {
+#if END_SKY
+    // In the End the reflection is the starry black-hole sky, never clouds.
+    if (endDim > 0.5) return endSkyColor(R, frameTimeCounter) * 0.9;
+#endif
     float up = clamp(R.y, 0.0, 1.0);
     float horizonMix = pow(1.0 - up, 3.0);
     vec3 daySky = mix(vec3(0.16, 0.36, 0.72), vec3(0.62, 0.76, 0.88), horizonMix);
@@ -546,10 +671,30 @@ void main() {
     viewPos /= viewPos.w;
     vec4 playerPos = gbufferModelViewInverse * viewPos;
 
-    vec3 sunDirWorld = normalize(mat3(gbufferModelViewInverse) * sunPosition);
+    vec3 sunRaw = mat3(gbufferModelViewInverse) * sunPosition;
+    float sunLen = length(sunRaw);
+    vec3 sunDirWorld = sunLen > 0.0001 ? sunRaw / sunLen : vec3(0.0, 1.0, 0.0);
     float sunHeight = sunDirWorld.y;
     float day = smoothstep(-0.08, 0.22, sunHeight);
     float sunset = (1.0 - smoothstep(0.0, 0.30, abs(sunHeight))) * smoothstep(-0.12, 0.06, sunHeight);
+#if END_SKY
+#ifdef IS_IRIS
+    // Iris dimension flags: the End has neither skylight nor a ceiling, the Nether has a ceiling,
+    // the Overworld has skylight. OptiFine has no such uniforms, so there the End keeps the normal sky.
+    bool endDim = !hasSkylight && !hasCeiling;
+#else
+    bool endDim = false;
+#endif
+#else
+    bool endDim = false;
+#endif
+    float endDimF = endDim ? 1.0 : 0.0;
+    if (endDim) {
+        // No sun in the End: keep water and terrain bright, disable sun glint, shafts and caustics.
+        day = 1.0;
+        sunset = 0.0;
+        sunHeight = -1.0;
+    }
     // Weather: rainStrength and thunderStrength ramp smoothly in vanilla, so clouds and dimming follow them.
     // The rain haze waits for wetness to build up, so it appears gradually several seconds after rain starts.
     float rain = clamp(rainStrength, 0.0, 1.0);
@@ -638,7 +783,7 @@ void main() {
             float ndv = clamp(dot(N, rd), 0.0, 1.0);
             float window = smoothstep(0.22, 0.82, ndv);
             vec3 skyDir = normalize(vec3(rd.x, max(rd.y, 0.06), rd.z));
-            vec3 skyCol = waterSkyReflection(wpos, skyDir, sunDirWorld, day, sunset, rainDim, stormDim);
+            vec3 skyCol = waterSkyReflection(wpos, skyDir, sunDirWorld, day, sunset, rainDim, stormDim, endDimF);
             float sunGlow = pow(max(dot(rd, sunDirWorld), 0.0), 8.0) * smoothstep(-0.04, 0.15, sunHeight)
                             * (1.0 - 0.85 * rainDim) * (1.0 - 0.95 * stormDim);
             skyCol += vec3(1.00, 0.88, 0.68) * sunGlow * 0.35;
@@ -667,7 +812,7 @@ void main() {
                 R.y = 0.02;
                 R = normalize(R);
             }
-            vec3 skyRefl = waterSkyReflection(wpos, R, sunDirWorld, day, sunset, rainDim, stormDim);
+            vec3 skyRefl = waterSkyReflection(wpos, R, sunDirWorld, day, sunset, rainDim, stormDim, endDimF);
             vec3 reflCol = skyRefl;
 
             // Short screen-space reflection march against opaque scene depth (depthtex1).
@@ -701,7 +846,7 @@ void main() {
             // Sun glint, muted while raining or storming.
             float glint = pow(max(dot(R, sunDirWorld), 0.0), 220.0);
             reflCol += vec3(1.00, 0.93, 0.80) * glint * smoothstep(-0.04, 0.15, sunHeight)
-                       * (1.0 - 0.90 * rainDim) * (1.0 - 0.97 * stormDim);
+                       * (1.0 - 0.90 * rainDim) * (1.0 - 0.97 * stormDim) * (1.0 - endDimF);
 
             float reflAmt = clamp(fresnel * (1.0 - 0.15 * rainDim - 0.15 * stormDim), 0.0, 0.90);
             color = mix(color, reflCol, reflAmt);
@@ -758,12 +903,27 @@ void main() {
 #endif
 
     if (sky) {
+#if END_SKY
+        if (endDim) {
+            // The End: stars and a black hole instead of clouds and hazy sky.
+            if (isEyeInWater == 0) color = endSkyColor(rd, frameTimeCounter);
+        } else {
+#if DISTANCE_FOG
+            if (isEyeInWater == 0) {
+                float horizon = 1.0 - smoothstep(-0.02, 0.30, rd.y);
+                float skyHaze = clamp(FOG_STRENGTH * (0.40 + 0.62 * rainHaze + 0.30 * stormDim), 0.0, 1.0);
+                color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * skyHaze);
+            }
+#endif
+        }
+#else
 #if DISTANCE_FOG
         if (isEyeInWater == 0) {
             float horizon = 1.0 - smoothstep(-0.02, 0.30, rd.y);
             float skyHaze = clamp(FOG_STRENGTH * (0.40 + 0.62 * rainHaze + 0.30 * stormDim), 0.0, 1.0);
             color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * skyHaze);
         }
+#endif
 #endif
     } else {
 #if SHADOWS
@@ -789,7 +949,7 @@ void main() {
 #if VOLUMETRIC_CLOUDS
     // Clouds are composited on every pixel, not only on sky: when flying at cloud height
     // they must cover the terrain below and wrap the camera in white inside a cloud.
-    if (isEyeInWater == 0) {
+    if (isEyeInWater == 0 && !endDim) {
         vec4 cl = volumetricClouds(cameraPosition, rd, sunDirWorld, day, sunset, sceneDist, rainDim, stormDim);
         color = mix(color, cl.rgb, cl.a);
     }
