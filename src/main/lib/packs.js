@@ -22,7 +22,7 @@ const KIND_LABEL = { shader: 'шейдер-пак', resourcepack: 'ресурс-
 const IDENTIFY_TTL = 20000;
 
 // Встроенный лёгкий шейдер-пак (лежит в src/main/assets, внутри app.asar)
-const BUILTIN_SHADER_VERSION = '1.4';
+const BUILTIN_SHADER_VERSION = '1.5';
 const BUILTIN_SHADER_FILE = 'Kotomarh Shaders.zip';
 const BUILTIN_SHADER_PATH = path.join(__dirname, '..', 'assets', BUILTIN_SHADER_FILE);
 

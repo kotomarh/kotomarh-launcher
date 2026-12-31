@@ -1,9 +1,10 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.4 - lightweight effects for low-end PCs =====
-// Volumetric clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
+// ===== Kotomarh Shaders v1.5 - lightweight effects for low-end PCs =====
+// Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
-// Fog: exponential distance haze, soft and without god rays.
+// Fog: dynamic visibility (200 blocks day / 150 night, about 55 near bright light), smooth haze,
+//      rain haze that fades in gradually ~10 seconds after rain starts, heavier haze and dark clouds in a thunderstorm.
 // Default values must match the BALANCED profile.
 
 #define SHADOWS 1 // [0 1]
@@ -24,6 +25,20 @@ const float CLOUD_FAR = 520.0;
 const float CLOUD_MARCH = 300.0;
 const float CLOUD_EXTINCTION = 0.10;
 
+// Visibility limits in blocks.
+const float VIS_DAY = 200.0;
+const float VIS_NIGHT = 150.0;
+const float VIS_LIGHT = 55.0;
+const float VIS_RAIN_MUL = 0.86;
+const float VIS_STORM_MUL = 0.78;
+// Rain haze ramp: wetness accumulates smoothly while raining and lags behind rainStrength,
+// so the haze starts about 8-10 seconds after rain begins and fades in gradually over ~20 seconds.
+// The rain gate keeps it at zero before rain starts and clears it quickly when rain stops.
+const float RAIN_WET_START = 0.035;
+const float RAIN_WET_FULL = 0.26;
+const float RAIN_GATE_START = 0.35;
+const float RAIN_GATE_FULL = 0.90;
+
 uniform sampler2D gcolor;
 uniform sampler2D depthtex0;
 #if SHADOWS
@@ -37,6 +52,9 @@ uniform mat4 gbufferModelViewInverse;
 uniform vec3 cameraPosition;
 uniform vec3 sunPosition;
 uniform vec3 fogColor;
+uniform float rainStrength;
+uniform float thunderStrength;
+uniform float wetness;
 uniform ivec2 eyeBrightnessSmooth;
 uniform float near;
 uniform float far;
@@ -128,7 +146,7 @@ float cloudDensity(vec3 p) {
     return smoothstep(0.54, 0.74, shape);
 }
 
-vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, float maxT) {
+vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, float maxT, float overcast, float storm) {
     float t0;
     float tExit;
     if (abs(rd.y) < 0.0005) {
@@ -151,6 +169,16 @@ vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, fl
     sunCol = mix(sunCol, vec3(1.00, 0.64, 0.40), sunset * 0.65);
     vec3 shadeCol = mix(vec3(0.07, 0.09, 0.15), vec3(0.58, 0.65, 0.79), day);
     shadeCol = mix(shadeCol, vec3(0.52, 0.40, 0.46), sunset * 0.45);
+    // Rain turns clouds grey and darker; a thunderstorm makes them almost black.
+    vec3 rainSun = mix(vec3(0.17, 0.19, 0.24), vec3(0.55, 0.58, 0.63), day);
+    vec3 rainShade = mix(vec3(0.055, 0.065, 0.09), vec3(0.26, 0.29, 0.34), day);
+    sunCol = mix(sunCol, rainSun, overcast * 0.85);
+    shadeCol = mix(shadeCol, rainShade, overcast * 0.85);
+    vec3 stormSun = vec3(0.075, 0.080, 0.095);
+    vec3 stormShade = vec3(0.020, 0.023, 0.032);
+    sunCol = mix(sunCol, stormSun, storm * 0.95);
+    shadeCol = mix(shadeCol, stormShade, storm * 0.95);
+    float weatherDens = 1.0 + overcast * 0.18 + storm * 0.25;
     vec3 lightDir = normalize(sunDir + vec3(0.0, 0.25, 0.0));
 
     float span = t1 - t0;
@@ -167,7 +195,7 @@ vec4 volumetricClouds(vec3 ro, vec3 rd, vec3 sunDir, float day, float sunset, fl
             float h = clamp((p.y - CLOUD_BASE) / CLOUD_THICK, 0.0, 1.0);
             lit *= mix(0.62, 1.0, smoothstep(0.08, 0.88, h));
             vec3 cloudCol = mix(shadeCol, sunCol, clamp(lit * 1.20 + 0.06, 0.0, 1.0));
-            float a = 1.0 - exp(-dens * dt * CLOUD_EXTINCTION * CLOUD_AMOUNT);
+            float a = 1.0 - exp(-dens * dt * CLOUD_EXTINCTION * CLOUD_AMOUNT * weatherDens);
             scatter += trans * a * cloudCol;
             trans *= 1.0 - a;
             if (trans < 0.015) break;
@@ -196,17 +224,41 @@ void main() {
     float sunHeight = sunDirWorld.y;
     float day = smoothstep(-0.08, 0.22, sunHeight);
     float sunset = (1.0 - smoothstep(0.0, 0.30, abs(sunHeight))) * smoothstep(-0.12, 0.06, sunHeight);
+    // Weather: rainStrength and thunderStrength ramp smoothly in vanilla, so clouds and dimming follow them.
+    // The rain haze waits for wetness to build up, so it appears gradually several seconds after rain starts.
+    float rain = clamp(rainStrength, 0.0, 1.0);
+    float storm = clamp(thunderStrength, 0.0, 1.0);
+    float rainDim = smoothstep(0.0, 0.90, rain);
+    float stormDim = smoothstep(0.0, 0.85, storm);
+    float rainGate = smoothstep(RAIN_GATE_START, RAIN_GATE_FULL, rain);
+    float rainHaze = smoothstep(RAIN_WET_START, RAIN_WET_FULL, clamp(wetness, 0.0, 1.0)) * rainGate;
+
     vec3 fogTint = mix(fogColor, vec3(1.00, 0.60, 0.38), sunset * 0.40);
     fogTint = mix(fogTint * 0.55, fogTint, day);
+    float fogGrey = dot(fogTint, vec3(0.299, 0.587, 0.114));
+    fogTint = mix(fogTint, vec3(fogGrey) * vec3(0.90, 0.94, 1.02), clamp(rainDim * 0.55 + stormDim * 0.25, 0.0, 1.0));
 
     vec3 rd = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
     float sceneDist = sky ? 100000.0 : length(viewPos.xyz);
+
+#if DISTANCE_FOG
+    // Day sees about 200 blocks, night about 150. Standing near a bright block light source
+    // (campfire, torch, lava, lamp) adapts the eyes and shrinks visibility to roughly 55 blocks.
+    float visibility = mix(VIS_NIGHT, VIS_DAY, day);
+    float eyeBlock = clamp(float(eyeBrightnessSmooth.x) / 240.0, 0.0, 1.0);
+    float lightAdapt = smoothstep(0.25, 0.85, eyeBlock);
+    visibility = mix(visibility, VIS_LIGHT, lightAdapt);
+    visibility *= mix(1.0, VIS_RAIN_MUL, rainHaze);
+    visibility *= mix(1.0, VIS_STORM_MUL, stormDim);
+    float fogK = FOG_STRENGTH / 0.42;
+#endif
 
     if (sky) {
 #if DISTANCE_FOG
         if (isEyeInWater == 0) {
             float horizon = 1.0 - smoothstep(-0.02, 0.30, rd.y);
-            color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * 0.40 * FOG_STRENGTH);
+            float skyHaze = clamp(FOG_STRENGTH * (0.40 + 0.62 * rainHaze + 0.30 * stormDim), 0.0, 1.0);
+            color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * skyHaze);
         }
 #endif
     } else {
@@ -221,8 +273,11 @@ void main() {
 #endif
 #if DISTANCE_FOG
         if (isEyeInWater == 0) {
-            float fogAmt = (1.0 - exp(-sceneDist * 0.0022)) * FOG_STRENGTH;
-            color = mix(color, fogTint, clamp(fogAmt, 0.0, 0.80));
+            // Soft power curve: clear at short range, light haze mid-range, almost opaque at the limit,
+            // so distant terrain fades into fog instead of popping out at a hard cutoff.
+            float fogX = sceneDist * 1.45 / max(visibility, 1.0);
+            float fogAmt = 1.0 - exp(-pow(fogX, 4.0) * fogK);
+            color = mix(color, fogTint, clamp(fogAmt, 0.0, 1.0));
         }
 #endif
     }
@@ -231,7 +286,7 @@ void main() {
     // Clouds are composited on every pixel, not only on sky: when flying at cloud height
     // they must cover the terrain below and wrap the camera in white inside a cloud.
     if (isEyeInWater == 0) {
-        vec4 cl = volumetricClouds(cameraPosition, rd, sunDirWorld, day, sunset, sceneDist);
+        vec4 cl = volumetricClouds(cameraPosition, rd, sunDirWorld, day, sunset, sceneDist, rainDim, stormDim);
         color = mix(color, cl.rgb, cl.a);
     }
 #endif
