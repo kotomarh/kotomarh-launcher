@@ -1,9 +1,9 @@
 profile.FPS=Max FPS
 profile.FPS.comment=No shadows, clouds, fog or water effects - lowest possible load.
 profile.BALANCED=Balanced
-profile.BALANCED.comment=Volumetric clouds, soft shadows, light distance fog and beautiful water. Recommended.
+profile.BALANCED.comment=Volumetric clouds, soft shadows, light distance fog and beautiful water with underwater rays. Recommended.
 profile.BEAUTIFUL=Beautiful
-profile.BEAUTIFUL.comment=Softest shadows, volumetric clouds, fog, beautiful water and a light vignette.
+profile.BEAUTIFUL.comment=Softest shadows, volumetric clouds, fog, beautiful water with underwater rays and a light vignette.
 
 option.SHADOWS=Shadows
 option.SHADOW_QUALITY=Shadow quality
@@ -16,5 +16,5 @@ option.CLOUD_AMOUNT=Cloud amount
 option.DISTANCE_FOG=Light distance fog
 option.FOG_STRENGTH=Fog strength
 option.COLOR_GRADE=Color grading
-option.WATER_EFFECTS=Water: reflections, depth and raindrops
+option.WATER_EFFECTS=Water: reflections, waves, raindrops and rays
 option.VIGNETTE=Vignette

@@ -1,12 +1,13 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.6 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v1.7 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: dynamic visibility (200 blocks day / 150 night, about 55 near bright light), smooth haze,
 //      rain haze that fades in gradually ~10 seconds after rain starts, heavier haze and dark clouds in a thunderstorm.
 // Water: depth-based teal absorption, natural sky/scene reflections (SSR + procedural sky), wind waves,
-//        and rain droplet rings on every water block while it rains.
+//        rain droplet rings on every water surface, plus underwater fog, caustics, Snell window and sun shafts.
+//        No block IDs or custom terrain shaders: water is found from depthtex0/depthtex1 and surface orientation.
 // Default values must match the BALANCED profile.
 
 #define SHADOWS 1 // [0 1]
@@ -20,6 +21,7 @@
 #define WATER_EFFECTS 1 // [0 1]
 #define CLOUD_STEPS 32
 #define SSR_STEPS 14
+#define SHAFT_STEPS 10
 
 // Cloud layer: world Y range and ray march range in blocks.
 const float CLOUD_BASE = 180.0;
@@ -57,7 +59,6 @@ uniform mat4 shadowModelView;
 uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
 #if WATER_EFFECTS
-uniform sampler2D colortex1;
 uniform sampler2D depthtex1;
 uniform mat4 gbufferProjection;
 uniform mat4 gbufferModelView;
@@ -113,6 +114,19 @@ float getShadow(vec3 playerPos) {
     lit = step(proj.z - bias, texture2D(shadowtex1, proj.xy).r);
 #endif
     return (1.0 - lit) * edge;
+}
+
+// Single-tap sun visibility for underwater shafts: 1 = sunlit, 0 = shadowed.
+// Outside the shadow map it returns 1 (sunlit), unlike getShadow which fades to 0.
+float sunVisibilityAt(vec3 playerPos) {
+    vec4 sp = shadowProjection * (shadowModelView * vec4(playerPos, 1.0));
+    if (sp.w <= 0.0001) return 1.0;
+    vec3 proj = sp.xyz / sp.w * 0.5 + 0.5;
+    if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) return 1.0;
+    float lit = step(proj.z - 0.0014, texture2D(shadowtex1, proj.xy).r);
+    float edge = smoothstep(0.0, 0.05, proj.x) * (1.0 - smoothstep(0.95, 1.0, proj.x))
+               * smoothstep(0.0, 0.05, proj.y) * (1.0 - smoothstep(0.95, 1.0, proj.y));
+    return mix(1.0, lit, edge);
 }
 #endif
 
@@ -252,8 +266,48 @@ void addRipple(vec2 p, float scale, float speed, vec2 seed, float t, inout vec2 
     // Radial derivative of env * sin(k * ring).
     float dh = env * (k * cs - 120.0 * ring * sn);
     vec2 dir = d / max(dist, 0.0001);
-    slope += dir * dh * (0.009 / scale);
+    slope += dir * dh * (0.012 / scale);
     crest += max(sn, 0.0) * env;
+}
+
+// Two moving caustic webs: the bright lines trace where the warped sine products cross zero.
+float waterCaustic(vec2 p, float t) {
+    float a1 = sin(p.x * 1.9 + sin(p.y * 1.4 + t * 0.9) * 1.5 + t * 0.7);
+    float b1 = sin(p.y * 2.2 + sin(p.x * 1.2 - t * 0.6) * 1.4 - t * 0.9);
+    vec2 q = vec2(p.x * 0.72 + p.y * 0.69, -p.x * 0.69 + p.y * 0.72) * 2.6;
+    float a2 = sin(q.x + t * 1.3 + sin(q.y * 0.7 - t) * 1.2);
+    float b2 = sin(q.y - t * 0.8 + sin(q.x * 0.9 + t * 0.6) * 1.1);
+    float c1 = pow(clamp(1.0 - abs(a1 * b1), 0.0, 1.0), 4.0);
+    float c2 = pow(clamp(1.0 - abs(a2 * b2), 0.0, 1.0), 4.0);
+    return c1 * 0.65 + c2 * 0.35;
+}
+
+// Underwater sun shafts: march the view ray up to ~24 blocks, test sun visibility in the
+// shadow map and modulate the scattering with moving streaks aligned with the sun direction.
+vec3 underwaterShafts(vec3 rd, vec3 sunDir, float sunVis, float len) {
+    if (sunVis <= 0.001) return vec3(0.0);
+    vec3 rdView = mat3(gbufferModelView) * rd;
+    vec2 perp = normalize(vec2(-sunDir.z, sunDir.x) + vec2(0.0001, 0.0));
+    float stepLen = len / float(SHAFT_STEPS);
+    float acc = 0.0;
+    for (int i = 0; i < SHAFT_STEPS; i++) {
+        float t = (float(i) + 0.5) * stepLen;
+        vec3 pRel = mat3(gbufferModelViewInverse) * (rdView * t);
+        vec3 pWorld = pRel + cameraPosition;
+        float sv = 1.0;
+#if SHADOWS
+        sv = sunVisibilityAt(pRel);
+#endif
+        float along = dot(pWorld.xz, perp);
+        float b1 = sin(along * 0.70 + pWorld.y * 0.13 + frameTimeCounter * 0.85);
+        float b2 = sin(along * 1.75 - pWorld.y * 0.21 - frameTimeCounter * 1.25 + 1.7);
+        float streak = smoothstep(0.08, 0.92, 0.5 + 0.30 * b1 + 0.20 * b2);
+        acc += sv * streak * exp(-t * 0.045);
+    }
+    acc /= float(SHAFT_STEPS);
+    float cosA = dot(rd, sunDir);
+    float phase = 0.35 + 0.65 * pow(clamp(cosA * 0.5 + 0.5, 0.0, 1.0), 2.5);
+    return vec3(0.42, 0.78, 0.80) * (acc * phase * sunVis * 0.62);
 }
 
 // Procedural sky/cloud fallback for water reflection rays that miss screen-space geometry.
@@ -330,26 +384,33 @@ void main() {
     vec3 rd = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
     float sceneDist = sky ? 100000.0 : length(viewPos.xyz);
 
+    vec3 underwaterScatter = vec3(0.0);
 #if WATER_EFFECTS
-    bool water = !sky && texture2D(colortex1, texcoord).r > 0.5;
-    if (water && isEyeInWater == 0) {
-        // Water thickness along this view ray: surface from depthtex0, opaque bottom from depthtex1.
-        float opaqueDepth = texture2D(depthtex1, texcoord).r;
-        float thickness = WATER_MAX_DEPTH;
-        if (opaqueDepth < 0.99995) {
-            vec4 bottomView = gbufferProjectionInverse * vec4(texcoord * 2.0 - 1.0, opaqueDepth * 2.0 - 1.0, 1.0);
-            bottomView /= bottomView.w;
-            thickness = clamp(length(bottomView.xyz) - length(viewPos.xyz), 0.0, WATER_MAX_DEPTH);
-        }
+    // Water is found without block IDs or custom terrain programs (those switched Sodium to a
+    // block-ID vertex format and broke cutout plants). Instead compare depthtex0 (includes
+    // translucent surfaces) with depthtex1 (opaque scene behind), and require a mostly horizontal
+    // surface normal from screen-space derivatives so vertical glass panes are left alone.
+    float opaqueDepth = texture2D(depthtex1, texcoord).r;
+    bool skyBehind = opaqueDepth >= 0.99995;
+    float surfaceDist = sky ? 100000.0 : length(viewPos.xyz);
+    float bottomDist = 100000.0;
+    if (!skyBehind) {
+        vec4 bottomView = gbufferProjectionInverse * vec4(texcoord * 2.0 - 1.0, opaqueDepth * 2.0 - 1.0, 1.0);
+        bottomView /= bottomView.w;
+        bottomDist = length(bottomView.xyz);
+    }
+    vec3 surfNormalWorld = vec3(0.0, 1.0, 0.0);
+    if (!sky) {
+        vec3 surfCross = cross(dFdx(viewPos.xyz), dFdy(viewPos.xyz));
+        float surfLen = length(surfCross);
+        if (surfLen > 0.000001) surfNormalWorld = normalize(mat3(gbufferModelViewInverse) * (surfCross / surfLen));
+    }
+    float surfThickness = (!skyBehind && !sky) ? max(bottomDist - surfaceDist, 0.0) : 0.0;
+    bool waterSurface = !sky && abs(surfNormalWorld.y) > 0.60 && (skyBehind || surfThickness > 0.02);
 
-        // Absorption: clear shallow water, teal-blue depths, darker at night and in bad weather.
-        float depthT = 1.0 - exp(-thickness * 0.060);
-        vec3 deepCol = mix(vec3(0.005, 0.018, 0.030), vec3(0.018, 0.105, 0.160), day);
-        float deepLuma = dot(deepCol, vec3(0.299, 0.587, 0.114));
-        deepCol = mix(deepCol, vec3(deepLuma) * vec3(0.85, 0.93, 1.00), clamp(rainDim * 0.50 + stormDim * 0.30, 0.0, 0.75));
-        vec3 shallowTint = mix(vec3(0.72, 0.86, 0.88), vec3(0.66, 0.90, 0.90), day);
-        color *= mix(vec3(1.0), shallowTint, depthT * 0.75);
-        color = mix(color, deepCol, depthT * 0.80);
+    if (waterSurface) {
+        // Water thickness along this view ray: surface from depthtex0, opaque bottom from depthtex1.
+        float thickness = clamp(skyBehind ? WATER_MAX_DEPTH : surfThickness, 0.0, WATER_MAX_DEPTH);
 
         // World-anchored waves + rain droplet rings (same pattern in every pond, pool or ocean block).
         vec3 wpos = playerPos.xyz + cameraPosition;
@@ -375,55 +436,109 @@ void main() {
         }
         vec3 N = normalize(vec3(-slope.x, 1.0, -slope.y));
 
-        // Fresnel: mirror-like at grazing angles, mostly transparent when looking straight down.
-        float ndv = clamp(dot(N, -rd), 0.0, 1.0);
-        float fresnel = clamp(0.02 + 0.98 * pow(1.0 - ndv, 5.0), 0.0, 0.88);
+        if (isEyeInWater == 1) {
+            // Seen from underwater: Snell's window. Looking up shows sky/clouds/sun, oblique angles turn
+            // into the dark water mirror; wave slopes distort the window and rain rings stay readable.
+            float ndv = clamp(dot(N, rd), 0.0, 1.0);
+            float window = smoothstep(0.22, 0.82, ndv);
+            vec3 skyDir = normalize(vec3(rd.x, max(rd.y, 0.06), rd.z));
+            vec3 skyCol = waterSkyReflection(wpos, skyDir, sunDirWorld, day, sunset, rainDim, stormDim);
+            float sunGlow = pow(max(dot(rd, sunDirWorld), 0.0), 8.0) * smoothstep(-0.04, 0.15, sunHeight)
+                            * (1.0 - 0.85 * rainDim) * (1.0 - 0.95 * stormDim);
+            skyCol += vec3(1.00, 0.88, 0.68) * sunGlow * 0.35;
+            vec3 underRefl = mix(vec3(0.010, 0.050, 0.075), vec3(0.025, 0.190, 0.230), day);
+            float underLuma = dot(underRefl, vec3(0.299, 0.587, 0.114));
+            underRefl = mix(underRefl, vec3(underLuma) * vec3(0.82, 0.93, 1.00), clamp(rainDim * 0.50 + stormDim * 0.35, 0.0, 0.75));
+            vec3 surfCol = mix(underRefl, skyCol, window * 0.92);
+            color = mix(color, surfCol, 0.88);
+            color += vec3(0.62, 0.82, 0.92) * clamp(rippleCrest, 0.0, 1.0) * 0.26 * (0.35 + 0.65 * day) * (1.0 - 0.50 * stormDim);
+        } else {
+            // Above water: absorption first (clear shallow tint -> teal-blue depths, darker at night/bad weather).
+            float depthT = 1.0 - exp(-thickness * 0.060);
+            vec3 deepCol = mix(vec3(0.005, 0.018, 0.030), vec3(0.018, 0.105, 0.160), day);
+            float deepLuma = dot(deepCol, vec3(0.299, 0.587, 0.114));
+            deepCol = mix(deepCol, vec3(deepLuma) * vec3(0.85, 0.93, 1.00), clamp(rainDim * 0.50 + stormDim * 0.30, 0.0, 0.75));
+            vec3 shallowTint = mix(vec3(0.72, 0.86, 0.88), vec3(0.66, 0.90, 0.90), day);
+            color *= mix(vec3(1.0), shallowTint, depthT * 0.75);
+            color = mix(color, deepCol, depthT * 0.80);
 
-        vec3 R = reflect(rd, N);
-        if (R.y < 0.02) {
-            R.y = 0.02;
-            R = normalize(R);
-        }
-        vec3 skyRefl = waterSkyReflection(wpos, R, sunDirWorld, day, sunset, rainDim, stormDim);
-        vec3 reflCol = skyRefl;
+            // Fresnel: mirror-like at grazing angles, mostly transparent when looking straight down.
+            float ndv = clamp(dot(N, -rd), 0.0, 1.0);
+            float fresnel = clamp(0.02 + 0.98 * pow(1.0 - ndv, 5.0), 0.0, 0.88);
 
-        // Short screen-space reflection march against opaque scene depth (depthtex1).
-        vec3 rayDirView = mat3(gbufferModelView) * R;
-        vec3 startPos = viewPos.xyz + (mat3(gbufferModelView) * N) * 0.05;
-        float rayT = 0.0;
-        float stepLen = 0.32;
-        for (int i = 0; i < SSR_STEPS; i++) {
-            vec3 rayP = startPos + rayDirView * rayT;
-            vec4 rayClip = gbufferProjection * vec4(rayP, 1.0);
-            if (rayClip.w <= 0.0001) break;
-            vec2 rayUV = rayClip.xy / rayClip.w * 0.5 + 0.5;
-            if (rayUV.x < 0.0 || rayUV.x > 1.0 || rayUV.y < 0.0 || rayUV.y > 1.0) break;
-            float rayDepth = texture2D(depthtex1, rayUV).r;
-            if (rayDepth < 0.99995) {
-                vec4 hitView = gbufferProjectionInverse * vec4(rayUV * 2.0 - 1.0, rayDepth * 2.0 - 1.0, 1.0);
-                hitView /= hitView.w;
-                float rayLin = -rayP.z;
-                float sceneLin = -hitView.z;
-                if (rayLin > sceneLin + 0.06 + 0.012 * rayLin) {
-                    float edge = smoothstep(0.0, 0.10, rayUV.x) * (1.0 - smoothstep(0.90, 1.0, rayUV.x))
-                               * smoothstep(0.0, 0.10, rayUV.y) * (1.0 - smoothstep(0.90, 1.0, rayUV.y));
-                    reflCol = mix(skyRefl, texture2D(gcolor, rayUV).rgb, edge);
-                    break;
-                }
+            vec3 R = reflect(rd, N);
+            if (R.y < 0.02) {
+                R.y = 0.02;
+                R = normalize(R);
             }
-            rayT += stepLen;
-            stepLen *= 1.28;
+            vec3 skyRefl = waterSkyReflection(wpos, R, sunDirWorld, day, sunset, rainDim, stormDim);
+            vec3 reflCol = skyRefl;
+
+            // Short screen-space reflection march against opaque scene depth (depthtex1).
+            vec3 rayDirView = mat3(gbufferModelView) * R;
+            vec3 startPos = viewPos.xyz + (mat3(gbufferModelView) * N) * 0.05;
+            float rayT = 0.0;
+            float stepLen = 0.32;
+            for (int i = 0; i < SSR_STEPS; i++) {
+                vec3 rayP = startPos + rayDirView * rayT;
+                vec4 rayClip = gbufferProjection * vec4(rayP, 1.0);
+                if (rayClip.w <= 0.0001) break;
+                vec2 rayUV = rayClip.xy / rayClip.w * 0.5 + 0.5;
+                if (rayUV.x < 0.0 || rayUV.x > 1.0 || rayUV.y < 0.0 || rayUV.y > 1.0) break;
+                float rayDepth = texture2D(depthtex1, rayUV).r;
+                if (rayDepth < 0.99995) {
+                    vec4 hitView = gbufferProjectionInverse * vec4(rayUV * 2.0 - 1.0, rayDepth * 2.0 - 1.0, 1.0);
+                    hitView /= hitView.w;
+                    float rayLin = -rayP.z;
+                    float sceneLin = -hitView.z;
+                    if (rayLin > sceneLin + 0.06 + 0.012 * rayLin) {
+                        float edge = smoothstep(0.0, 0.10, rayUV.x) * (1.0 - smoothstep(0.90, 1.0, rayUV.x))
+                                   * smoothstep(0.0, 0.10, rayUV.y) * (1.0 - smoothstep(0.90, 1.0, rayUV.y));
+                        reflCol = mix(skyRefl, texture2D(gcolor, rayUV).rgb, edge);
+                        break;
+                    }
+                }
+                rayT += stepLen;
+                stepLen *= 1.28;
+            }
+
+            // Sun glint, muted while raining or storming.
+            float glint = pow(max(dot(R, sunDirWorld), 0.0), 220.0);
+            reflCol += vec3(1.00, 0.93, 0.80) * glint * smoothstep(-0.04, 0.15, sunHeight)
+                       * (1.0 - 0.90 * rainDim) * (1.0 - 0.97 * stormDim);
+
+            float reflAmt = clamp(fresnel * (1.0 - 0.15 * rainDim - 0.15 * stormDim), 0.0, 0.90);
+            color = mix(color, reflCol, reflAmt);
+            // Bright crests make rain rings and wave motion readable even when looking straight down.
+            color += vec3(0.62, 0.82, 0.92) * clamp(rippleCrest, 0.0, 1.0) * 0.22 * (0.25 + 0.75 * day) * (1.0 - 0.55 * stormDim);
+        }
+    }
+
+    if (isEyeInWater == 1) {
+        // Underwater absorption and distance fog: red fades first, everything melts into teal-blue.
+        vec3 waterFogCol = mix(vec3(0.004, 0.016, 0.028), vec3(0.020, 0.115, 0.165), day);
+        float fogLuma = dot(waterFogCol, vec3(0.299, 0.587, 0.114));
+        waterFogCol = mix(waterFogCol, vec3(fogLuma) * vec3(0.82, 0.92, 1.00), clamp(rainDim * 0.45 + stormDim * 0.35, 0.0, 0.80));
+        float pathDist = sceneDist;
+        color *= exp(-pathDist * vec3(0.050, 0.016, 0.010));
+        float wFog = 1.0 - exp(-pathDist * 0.050);
+        color = mix(color, waterFogCol, clamp(wFog, 0.0, 0.94));
+
+        float sunVis = smoothstep(-0.02, 0.25, sunHeight) * (1.0 - 0.80 * rainDim) * (1.0 - 0.95 * stormDim);
+
+        // Moving caustic webs on underwater terrain and objects, only where the sun can reach them.
+        if (!waterSurface && !sky && sunVis > 0.001) {
+            float caus = waterCaustic(playerPos.xz + cameraPosition.xz, frameTimeCounter);
+            float upFacing = smoothstep(0.25, 0.75, abs(surfNormalWorld.y));
+            float cFade = exp(-sceneDist * 0.028);
+            color += vec3(0.42, 0.76, 0.78) * caus * sunVis * upFacing * (0.08 + 0.20 * cFade);
         }
 
-        // Sun glint, muted while raining or storming.
-        float glint = pow(max(dot(R, sunDirWorld), 0.0), 220.0);
-        reflCol += vec3(1.00, 0.93, 0.80) * glint * smoothstep(-0.04, 0.15, sunHeight)
-                   * (1.0 - 0.90 * rainDim) * (1.0 - 0.97 * stormDim);
-
-        float reflAmt = clamp(fresnel * (1.0 - 0.15 * rainDim - 0.15 * stormDim), 0.0, 0.90);
-        color = mix(color, reflCol, reflAmt);
-        // Subtle bright crests make rain rings readable even when looking straight down.
-        color += vec3(0.55, 0.72, 0.86) * clamp(rippleCrest, 0.0, 1.0) * 0.08 * (0.25 + 0.75 * day) * (1.0 - 0.55 * stormDim);
+        // Volumetric sun shafts through the water, visible when the sun is up and not hidden by storm.
+        if (sunVis > 0.001 && !waterSurface) {
+            float shaftLen = clamp(sceneDist, 4.0, 24.0);
+            underwaterScatter = underwaterShafts(rd, sunDirWorld, sunVis, shaftLen);
+        }
     }
 #endif
 
@@ -475,6 +590,11 @@ void main() {
         vec4 cl = volumetricClouds(cameraPosition, rd, sunDirWorld, day, sunset, sceneDist, rainDim, stormDim);
         color = mix(color, cl.rgb, cl.a);
     }
+#endif
+
+#if WATER_EFFECTS
+    // Add sun shafts after fog/shadows so they scatter in front of dark underwater terrain too.
+    if (isEyeInWater == 1) color += underwaterScatter;
 #endif
 
     /* DRAWBUFFERS:0 */
