@@ -1,13 +1,13 @@
 #version 120
 
-// ===== Kotomarh Shaders v1.9 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v2.0 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
 // Fog: dynamic visibility (200 blocks day / 150 night, about 55 near bright light), smooth haze,
 //      rain haze that fades in gradually ~10 seconds after rain starts, heavier haze and dark clouds in a thunderstorm.
 // Water: depth-based teal absorption, natural sky/scene reflections (SSR + procedural sky), wind waves,
 //        varied rain droplet rings on every water surface (4 rotated layers, per-drop random position/size/speed),
-//        waterfall splash foam and mist where falling water touches a still pool,
+//        waterfall spray: small rising mist puffs and arcing droplets only where falling water touches a still pool,
 //        plus underwater fog, caustics, Snell window and sun shafts.
 //        No block IDs or custom terrain shaders: water is found from depthtex0/depthtex1 and surface orientation.
 // Default values must match the BALANCED profile.
@@ -33,8 +33,9 @@ const float CLOUD_FAR = 520.0;
 const float CLOUD_MARCH = 300.0;
 const float CLOUD_EXTINCTION = 0.10;
 
-// Water: maximum absorption depth in blocks, and ripple sizes in blocks.
+// Water: maximum absorption depth in blocks, and waterfall particle cell size in blocks.
 const float WATER_MAX_DEPTH = 28.0;
+const float WF_CELL = 0.62;
 
 // Visibility limits in blocks.
 const float VIS_DAY = 200.0;
@@ -246,7 +247,7 @@ float hash21(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-// Cheap value noise in world XZ for waterfall foam and mist.
+// Cheap value noise in world XZ for waterfall spray particles.
 float waterNoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
@@ -313,11 +314,11 @@ void addRipple(vec2 p, float scale, float angle, float speed, vec2 seed, float t
 
 // Probe points in a small world-space disc above the pool surface. If translucent water
 // covers the projected probe closer than the probe point itself, there is a vertical water
-// column (a waterfall) at that place. Returns smooth 0..1 proximity to its contact point
-// and stores the waterfall surface XZ as the splash anchor. No block IDs are needed.
-float waterfallProximity(vec3 poolWorld, vec3 poolRel, out vec2 baseXZ) {
+// column (a waterfall) at that place. Returns smooth 0..1 proximity to the actual contact:
+// high right around the column footprint and zero beyond ~1.25 blocks, so the spray stays
+// strictly at the water-water contact. No block IDs are needed.
+float waterfallProximity(vec3 poolWorld, vec3 poolRel) {
     float best = 0.0;
-    baseXZ = poolWorld.xz;
     for (int ri = 0; ri < 4; ri++) {
         float rad = 0.45 + float(ri) * 0.50;
         float a0 = float(ri) * 0.55;
@@ -348,11 +349,8 @@ float waterfallProximity(vec3 poolWorld, vec3 poolRel, out vec2 baseXZ) {
                                 if (translucent) {
                                     vec3 hw = (gbufferModelViewInverse * h0).xyz + cameraPosition;
                                     float hd = length(poolWorld.xz - hw.xz);
-                                    float w = 1.0 - smoothstep(0.15, 2.30, hd);
-                                    if (w > best) {
-                                        best = w;
-                                        baseXZ = hw.xz;
-                                    }
+                                    float w = 1.0 - smoothstep(0.12, 1.25, hd);
+                                    best = max(best, w);
                                 }
                             }
                         }
@@ -362,6 +360,97 @@ float waterfallProximity(vec3 poolWorld, vec3 poolRel, out vec2 baseXZ) {
         }
     }
     return best;
+}
+
+// Project a world-space sprite center into screen UV and return true when the current pixel
+// lies inside its disc. spriteUV is normalized to the disc (0 at center, 1 at the rim).
+bool waterSprite(vec3 worldCenter, float radius, vec2 screenUV, out vec2 spriteUV) {
+    spriteUV = vec2(0.0);
+    vec3 vp = (gbufferModelView * vec4(worldCenter - cameraPosition, 1.0)).xyz;
+    if (vp.z > -0.12) return false;
+    vec4 cp = gbufferProjection * vec4(vp, 1.0);
+    if (cp.w <= 0.0001) return false;
+    vec2 cuv = cp.xy / cp.w * 0.5 + 0.5;
+    vec2 rad = vec2(gbufferProjection[0][0], gbufferProjection[1][1]) * (radius / cp.w) * 0.5;
+    if (rad.x < 0.00002 || rad.y < 0.00002) return false;
+    spriteUV = (screenUV - cuv) / rad;
+    return dot(spriteUV, spriteUV) < 1.0;
+}
+
+// Waterfall spray particles, localized to the contact field (fallProx) on the pool surface:
+// world-anchored soft mist puffs that rise, expand and fade like campfire smoke, plus tiny
+// bright droplets that arc up and fall back. Each 0.62-block world cell emits its own puffs
+// with random phase, drift, lifetime and size; no flat white sheet or surface wash.
+void waterfallParticles(vec3 wpos, float fallProx, float day, float weatherTone, float ft, vec3 screenUV, inout vec3 color) {
+    vec2 baseCell = floor(wpos.xz / WF_CELL);
+    for (int cx = -2; cx <= 2; cx++) {
+        for (int cz = -2; cz <= 2; cz++) {
+            vec2 cid = baseCell + vec2(float(cx), float(cz));
+            float h0 = hash21(cid + vec2(3.1, 17.7));
+            float h1 = hash21(cid + vec2(29.3, 7.9));
+            float h2 = hash21(cid + vec2(11.9, 43.1));
+            float h3 = hash21(cid + vec2(47.3, 23.7));
+            float h4 = hash21(cid + vec2(61.7, 5.3));
+            float h5 = hash21(cid + vec2(83.1, 37.9));
+            float h6 = hash21(cid + vec2(97.3, 59.1));
+            float h7 = hash21(cid + vec2(13.7, 71.3));
+
+            // Rising mist puffs, like campfire smoke: chosen cells keep emitting them.
+            if (h7 > 0.42) {
+                float active = smoothstep(0.12, 0.72, fallProx + (h0 - 0.5) * 0.42);
+                if (active > 0.01) {
+                    float ph = fract(ft * (0.23 + 0.17 * h1) + h2);
+                    float life = smoothstep(0.0, 0.18, ph) * (1.0 - smoothstep(0.48, 0.86, ph));
+                    if (life > 0.01) {
+                        vec2 jit = vec2(0.15 + 0.70 * h3, 0.15 + 0.70 * h4);
+                        vec2 anchor = (cid + jit) * WF_CELL;
+                        float ang = h5 * 6.2831853;
+                        vec2 drift = vec2(cos(ang), sin(ang)) * (0.12 + 0.34 * h6);
+                        vec2 pxz = anchor + drift * ph;
+                        float rise = (0.34 + 0.42 * h6) * ph * (0.35 + 0.65 * ph);
+                        float radius = 0.085 + 0.23 * ph;
+                        vec3 center = vec3(pxz.x, wpos.y + 0.05 + rise, pxz.y);
+                        vec2 sd;
+                        if (waterSprite(center, radius, screenUV, sd)) {
+                            float dist = length(sd);
+                            vec2 nq = sd * 1.9 + vec2(h0 * 19.0, h1 * 13.0) + vec2(ft * 0.22, -ft * 0.15);
+                            float n = waterNoise(nq);
+                            float shape = (1.0 - smoothstep(0.10, 0.92, dist + (n - 0.5) * 0.75))
+                                        * (1.0 - smoothstep(0.72, 1.0, dist));
+                            vec3 mistCol = mix(vec3(0.16, 0.22, 0.29), vec3(0.88, 0.94, 0.99), day) * weatherTone;
+                            color = mix(color, mistCol, clamp(shape * life * active * 0.50, 0.0, 0.62));
+                        }
+                    }
+                }
+            }
+
+            // Small bright spray droplets thrown up at the contact and falling back.
+            if (h7 < 0.70) {
+                float dAct = smoothstep(0.15, 0.75, fallProx + (h4 - 0.5) * 0.45);
+                if (dAct > 0.01) {
+                    float dph = fract(ft * (0.62 + 0.48 * h6) + h3);
+                    float dLife = smoothstep(0.0, 0.10, dph) * (1.0 - smoothstep(0.72, 1.0, dph));
+                    if (dLife > 0.01) {
+                        vec2 jit2 = vec2(0.18 + 0.64 * h5, 0.18 + 0.64 * h2);
+                        vec2 anchor2 = (cid + jit2) * WF_CELL;
+                        float ang2 = h0 * 6.2831853;
+                        vec2 dir2 = vec2(cos(ang2), sin(ang2));
+                        vec2 pxz2 = anchor2 + dir2 * dph * (0.20 + 0.18 * h1);
+                        float arc = 4.0 * (0.26 + 0.22 * h3) * dph * (1.0 - dph);
+                        float radius2 = 0.024 + 0.020 * h5;
+                        vec3 center2 = vec3(pxz2.x, wpos.y + 0.04 + arc, pxz2.y);
+                        vec2 sd2;
+                        if (waterSprite(center2, radius2, screenUV, sd2)) {
+                            float dist2 = length(sd2);
+                            float dotA = (1.0 - smoothstep(0.18, 1.0, dist2)) * dLife * dAct;
+                            vec3 dropCol = vec3(0.70, 0.89, 1.00) * (0.42 + 0.58 * day) * weatherTone;
+                            color = mix(color, dropCol, clamp(dotA * 0.80, 0.0, 0.82));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Two moving caustic webs: the bright lines trace where the warped sine products cross zero.
@@ -539,9 +628,8 @@ void main() {
         // Waterfall contact is probed only from above water: from below, probe rays would cross
         // the pool surface itself and falsely mark the whole surface as a waterfall.
         float fallProx = 0.0;
-        vec2 fallBase = wpos.xz;
         if (isEyeInWater == 0) {
-            fallProx = waterfallProximity(wpos, playerPos.xyz, fallBase);
+            fallProx = waterfallProximity(wpos, playerPos.xyz);
         }
 
         if (isEyeInWater == 1) {
@@ -621,32 +709,11 @@ void main() {
             color += vec3(0.62, 0.82, 0.92) * clamp(rippleCrest, 0.0, 1.0) * 0.22 * (0.25 + 0.75 * day) * (1.0 - 0.55 * stormDim);
         }
 
-        // Splash and mist where falling water meets this pool. World-space foam churns outward
-        // from the contact, with expanding whitewater rings, bright spray specks and a low haze.
+        // Waterfall spray: small rising mist puffs (like campfire smoke) and arcing droplets,
+        // only on water right around the contact where falling water meets this pool.
         if (fallProx > 0.01) {
-            vec2 rel = wpos.xz - fallBase;
-            float bd = length(rel);
-            float ft = frameTimeCounter;
-            vec2 flow = vec2(ft * 0.32, -ft * 0.24);
-            float fn1 = waterNoise(wpos.xz * 2.10 + flow + rel * 0.35);
-            float fn2 = waterNoise(wpos.xz * 4.60 - flow * 1.70 + fn1 * 1.50);
-            float fn = fn1 * 0.60 + fn2 * 0.40;
-            float rings = 0.5 + 0.5 * sin(bd * 8.5 - ft * 4.4 + fn1 * 3.2);
-            float core = 1.0 - smoothstep(0.15, 1.10, bd);
-            float foamMask = smoothstep(0.44, 0.76, fn + rings * 0.20 + core * 0.22);
-            float foam = clamp(fallProx * (0.35 + 0.85 * foamMask), 0.0, 1.0);
-            float spray = smoothstep(0.78, 0.94, waterNoise(wpos.xz * 13.0 + vec2(ft * 1.5, -ft * 1.2) + rel * 1.4));
-            spray *= fallProx * (0.35 + 0.65 * foamMask);
-            float mistN = waterNoise(wpos.xz * 1.15 + vec2(ft * 0.16, ft * 0.09) - rel * 0.25);
-            float mist = fallProx * (0.30 + 0.55 * mistN) * (1.0 - smoothstep(1.20, 2.30, bd));
-            vec3 foamCol = mix(vec3(0.28, 0.34, 0.40), vec3(0.92, 0.96, 1.00), day);
-            vec3 mistCol = mix(vec3(0.10, 0.14, 0.18), vec3(0.78, 0.87, 0.94), day);
             float weatherTone = 1.0 - 0.22 * stormDim - 0.08 * rainDim;
-            foamCol *= weatherTone;
-            mistCol *= weatherTone;
-            color = mix(color, mistCol, clamp(mist * 0.42, 0.0, 0.55));
-            color = mix(color, foamCol, clamp(foam * 0.82, 0.0, 0.86));
-            color += vec3(0.70, 0.86, 0.95) * spray * 0.30 * (0.35 + 0.65 * day);
+            waterfallParticles(wpos, fallProx, day, weatherTone, frameTimeCounter, texcoord, color);
         }
     }
 
