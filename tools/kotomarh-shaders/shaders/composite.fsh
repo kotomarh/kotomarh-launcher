@@ -1,6 +1,6 @@
 #version 120
 
-// ===== Kotomarh Shaders v2.1.0 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v2.1.1 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // End (The End): no clouds at all; instead a procedural starry sky with a black hole and a glowing accretion disk.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
@@ -278,38 +278,39 @@ float endNoise3(vec3 p) {
                mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y), f.z);
 }
 
-// One layer of stars on the six faces of a cube wrapped around the sky direction.
-vec3 endStarLayer(vec3 d, float scale, float keep, float starSize, float t, float gain) {
-    vec3 a = abs(d);
-    vec2 uv;
-    float face;
-    if (a.x >= a.y && a.x >= a.z) {
-        uv = vec2(d.y, d.z) / a.x;
-        face = d.x > 0.0 ? 0.0 : 1.0;
-    } else if (a.y >= a.z) {
-        uv = vec2(d.x, d.z) / a.y;
-        face = d.y > 0.0 ? 2.0 : 3.0;
-    } else {
-        uv = vec2(d.x, d.y) / a.z;
-        face = d.z > 0.0 ? 4.0 : 5.0;
+// Stars: dense 3D grid of tiny pinpoint stars with their own colour, size and twinkle.
+// Cells are checked in a 2x2x2 block around the view ray, so stars are never clipped at
+// cell faces and the sky has no square seams. The soft halo is round in 3D space too.
+vec3 endStarLayer(vec3 d, float scale, float keep, float sizeMin, float sizeMax, float t, float gain) {
+    vec3 p = d * scale;
+    vec3 base = floor(p - 0.5);
+    vec3 acc = vec3(0.0);
+    for (int ix = 0; ix < 2; ix++) {
+        for (int iy = 0; iy < 2; iy++) {
+            for (int iz = 0; iz < 2; iz++) {
+                vec3 c = base + vec3(float(ix), float(iy), float(iz));
+                float h0 = endHash31(c + vec3(1.7, 9.2, 3.5));
+                if (h0 < keep) {
+                    float h1 = endHash31(c + vec3(8.3, 2.1, 5.9));
+                    float h2 = endHash31(c + vec3(4.7, 6.5, 1.3));
+                    float h3 = endHash31(c + vec3(7.9, 0.6, 8.1));
+                    float h4 = endHash31(c + vec3(2.4, 5.1, 6.6));
+                    vec3 q = c + vec3(0.22 + 0.56 * h1, 0.22 + 0.56 * h2, 0.22 + 0.56 * h3);
+                    float dist = length(p - q);
+                    float size = mix(sizeMin, sizeMax, h4 * h4);
+                    if (dist < size * 2.6) {
+                        float core = 1.0 - smoothstep(0.35 * size, size, dist);
+                        float halo = exp(-dist * dist / (size * size * 3.5)) * 0.30;
+                        float tw = 0.72 + 0.28 * sin(t * (0.6 + 2.2 * h1) + h2 * 6.2831 + h3 * 4.7);
+                        float bright = (0.55 + 0.75 * h4) * gain * tw;
+                        vec3 tint = mix(vec3(0.72, 0.82, 1.00), vec3(1.00, 0.88, 0.72), step(0.72, h3));
+                        acc += tint * bright * (core + halo);
+                    }
+                }
+            }
+        }
     }
-    float edgeFade = 1.0 - smoothstep(0.86, 1.0, max(abs(uv.x), abs(uv.y)));
-    vec2 p = uv * scale + vec2(face * 13.7, face * 5.3);
-    vec2 id = floor(p);
-    vec2 f = fract(p);
-    float h0 = endHash21(id + vec2(face * 7.1, 3.3));
-    float h1 = endHash21(id + vec2(face * 2.9, 11.7));
-    float h2 = endHash21(id + vec2(face * 5.7, 17.9));
-    float h3 = endHash21(id + vec2(face * 11.3, 8.1));
-    if (h0 > keep) return vec3(0.0);
-    vec2 c = vec2(0.5) + (vec2(h1, h2) - 0.5) * 0.62;
-    float dist = length(f - c);
-    float core = 1.0 - smoothstep(0.0, starSize, dist);
-    float halo = exp(-dist * dist * 26.0) * 0.35;
-    float tw = 0.72 + 0.28 * sin(t * (0.8 + 2.4 * h1) + h2 * 6.2831 + h3 * 4.7);
-    float bright = (0.55 + 0.85 * h3) * gain * tw * (core + halo) * edgeFade;
-    vec3 tint = mix(vec3(0.72, 0.82, 1.00), vec3(1.00, 0.88, 0.72), step(0.70, h3));
-    return tint * bright;
+    return acc;
 }
 
 vec3 endSkyColor(vec3 d, float t) {
@@ -319,43 +320,68 @@ vec3 endSkyColor(vec3 d, float t) {
     vec3 col = vec3(0.004, 0.002, 0.010);
     float facing = dot(d, bhDir);
     vec2 p = vec2(0.0);
-    float pr = 1.0;
+    float pr = 100.0;
     vec3 dStars = d;
-    if (facing > 0.12) {
+    if (facing > 0.08) {
         p = vec2(dot(d, bhRight), dot(d, bhUp)) / facing;
         pr = length(p);
-        // Weak gravitational lensing: stars near the hole are pushed away from its centre.
-        dStars = normalize(d + bhDir * (0.028 / (pr * pr + 0.020)));
+        // Gravity bends the view rays around the hole: stars near it smear tangentially.
+        dStars = normalize(d + bhDir * (0.034 / (pr * pr + 0.022)));
     }
-    col += endStarLayer(dStars, 11.0, 0.50, 0.10, t, 1.00);
-    col += endStarLayer(dStars.yzx, 23.0, 0.40, 0.12, t * 1.3, 0.55);
+    // Dense field of tiny stars plus rare brighter ones, all round and world-anchored.
+    col += endStarLayer(dStars, 36.0, 0.82, 0.030, 0.070, t, 1.00);
+    col += endStarLayer(dStars + vec3(0.37, 0.11, 0.73), 15.0, 0.30, 0.035, 0.075, t * 0.7, 1.10);
+    // Faint purple-blue nebulae with fine structure.
     float nb1 = endNoise3(d * 2.6 + vec3(1.7, 0.0, 4.2));
     float nb2 = endNoise3(d * 5.3 + vec3(8.1, 3.3, 0.0));
-    float nb = smoothstep(0.42, 0.86, nb1);
-    col += mix(vec3(0.030, 0.014, 0.070), vec3(0.012, 0.045, 0.080), nb2) * nb * 0.80;
-    if (facing > 0.12) {
+    float nb3 = endNoise3(d * 11.0 + vec3(0.0, 5.1, 2.7));
+    float nb = smoothstep(0.40, 0.86, nb1 + (nb3 - 0.5) * 0.18);
+    col += mix(vec3(0.030, 0.014, 0.070), vec3(0.012, 0.045, 0.080), nb2) * nb * (0.70 + 0.50 * nb3) * 0.85;
+
+    if (facing > 0.08) {
         float rs = 0.105;
-        // Slightly tilted accretion disk.
+        // Disk plane: tilted slightly, rp.y > 0 is the far side of the disk.
         vec2 rp = vec2(p.x * 0.906 + p.y * 0.423, -p.x * 0.423 + p.y * 0.906);
         vec2 e = vec2(rp.x, rp.y / 0.30);
         float re = length(e);
         float ang = atan(e.y, e.x);
-        float swirl = 0.80 + 0.20 * sin(ang * 3.0 + re * 24.0 - t * 1.6) * sin(ang * 5.0 - re * 11.0 + t * 0.9);
-        float disk = smoothstep(0.14, 0.185, re) * (1.0 - smoothstep(0.30, 0.42, re));
-        float heat = clamp(1.0 - (re - 0.16) / 0.28, 0.0, 1.0);
-        vec3 diskCol = mix(vec3(1.00, 0.32, 0.06), vec3(1.00, 0.86, 0.62), pow(heat, 1.6)) * 1.15;
-        float diskA = clamp(disk * swirl * (0.45 + 0.55 * heat) * 1.25, 0.0, 1.0);
-        float front = 1.0 - smoothstep(-0.035, 0.035, rp.y);
-        float shadow = 1.0 - smoothstep(rs * 0.94, rs * 1.03, pr);
-        // Back half of the disk passes behind the event horizon, the front half crosses in front.
-        col = mix(col, diskCol, diskA * (1.0 - shadow * (1.0 - front)));
-        col = mix(col, vec3(0.0), shadow * (1.0 - front * diskA));
-        // Bright photon ring around the shadow and a soft warm glow outside it.
-        float ringD = (pr - rs * 1.02) / 0.007;
-        float ring = exp(-ringD * ringD);
-        col += vec3(1.00, 0.72, 0.42) * ring * 1.35;
-        float halo = exp(-max(pr - rs, 0.0) * 26.0) * (1.0 - shadow);
-        col += vec3(1.00, 0.50, 0.22) * halo * 0.22;
+        float spin = t * 0.55;
+        // Turbulent streaks and radial lanes that slowly rotate around the hole.
+        float turb = endNoise3(vec3(e.x * 7.0 + cos(ang + spin) * 1.2, e.y * 9.0, re * 18.0 - t * 1.3));
+        float turb2 = endNoise3(vec3(e.x * 19.0, e.y * 23.0, re * 36.0 - t * 2.2 + spin));
+        float lanes = 0.70 + 0.30 * sin(re * 55.0 + ang * 2.0 - t * 2.4 + turb * 4.0);
+        float streak = 0.76 + 0.24 * sin(ang * 7.0 + re * 26.0 - t * 1.8 + turb2 * 5.0);
+        float disk = smoothstep(0.125, 0.180, re) * (1.0 - smoothstep(0.30, 0.44, re));
+        // Hot inner edge, a bright thin mid ring and a softer outer ring.
+        float d1 = (re - 0.205) / 0.022;
+        float d2 = (re - 0.275) / 0.018;
+        float rings = 0.52 + 0.32 * exp(-d1 * d1) + 0.16 * exp(-d2 * d2);
+        float heat = clamp(1.0 - (re - 0.14) / 0.30, 0.0, 1.0);
+        // Relativistic beaming: the approaching (left) side is hotter and brighter.
+        float dop = 0.60 + 0.65 * clamp(0.5 - 0.5 * (rp.x / max(re, 0.001)), 0.0, 1.0);
+        vec3 diskCol = mix(vec3(0.95, 0.24, 0.04), vec3(1.00, 0.55, 0.14), smoothstep(0.0, 0.55, heat));
+        diskCol = mix(diskCol, vec3(1.00, 0.92, 0.78), pow(heat, 3.0));
+        diskCol *= (0.60 + 0.40 * heat) * (0.82 + 0.30 * turb) * dop * 1.35;
+        float diskA = clamp(disk * rings * streak * lanes * (0.55 + 0.45 * heat) * 1.30, 0.0, 1.0);
+        float front = 1.0 - smoothstep(-0.045, 0.045, rp.y);
+        float shadow = 1.0 - smoothstep(rs * 0.92, rs * 1.04, pr);
+        // Far half of the disk first, then the black event horizon, then the near half crossing in front.
+        col = mix(col, diskCol, diskA * (1.0 - front));
+        col *= 1.0 - shadow;
+        col = mix(col, diskCol, diskA * front);
+        // Lensed image of the far side arching over the top of the shadow.
+        float ad = (pr - rs * 1.14) / 0.016;
+        float arch = exp(-ad * ad) * smoothstep(0.0, 0.028, rp.y);
+        col += vec3(1.00, 0.74, 0.44) * arch * 0.85;
+        // Thin bright photon ring around the shadow, a fainter wider ring and a warm outer halo.
+        float rd = (pr - rs * 1.045) / 0.005;
+        float ring = exp(-rd * rd);
+        float rd2 = (pr - rs * 1.26) / 0.020;
+        float ring2 = exp(-rd2 * rd2);
+        col += vec3(1.00, 0.80, 0.52) * ring * 1.55;
+        col += vec3(1.00, 0.56, 0.28) * ring2 * 0.22;
+        float halo = exp(-max(pr - rs, 0.0) * 24.0) * (1.0 - shadow);
+        col += vec3(1.00, 0.48, 0.20) * halo * 0.20;
     }
     return col;
 }
