@@ -11,10 +11,10 @@ void main() {
     vec3 color = texture2D(gcolor, texcoord).rgb;
 
 #if COLOR_GRADE
+    // Едва заметная цветокоррекция: без поднятия яркости и цветного уклона.
     float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
-    color = mix(vec3(luma), color, 1.08);
-    color = clamp((color - 0.5) * 1.045 + 0.5, 0.0, 1.0);
-    color *= vec3(1.012, 1.0, 0.986);
+    color = mix(vec3(luma), color, 1.04);
+    color = clamp((color - 0.5) * 1.02 + 0.5, 0.0, 1.0);
 #endif
 
 #if VIGNETTE

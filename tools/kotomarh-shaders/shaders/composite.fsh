@@ -2,7 +2,7 @@
 
 // ===== Kotomarh Shaders v1.0 — лёгкие эффекты для слабых ПК =====
 // Объёмные облака: 3 шага по слою + дешёвый шум, только по небу.
-// Тени: карта 1024, 1 или 4 отсчёта, без тяжёлых фильтров.
+// Тени: карта 512, дистанция 64, 1 или 4 отсчёта, без тяжёлых фильтров.
 // Туман: экспоненциальная дымка вдали, мягко и без god rays.
 // Значения по умолчанию совпадают с профилем BALANCED.
 
@@ -45,7 +45,7 @@ float getShadow(vec3 playerPos) {
     if (proj.x < 0.002 || proj.x > 0.998 || proj.y < 0.002 || proj.y > 0.998 || proj.z < 0.0 || proj.z > 1.0) return 0.0;
     float bias = 0.0014;
 #if SHADOW_QUALITY
-    float tx = 1.0 / 1024.0;
+    float tx = 1.0 / 512.0;
     float lit = 0.0;
     lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2(-tx, -tx)).r);
     lit += step(proj.z - bias, texture2D(shadowtex1, proj.xy + vec2( tx, -tx)).r);
@@ -167,8 +167,6 @@ void main() {
             shadow *= smoothstep(-0.02, 0.14, sunHeight) * smoothstep(0.04, 0.30, eyeSky);
             vec3 shadowMul = vec3(SHADOW_DARKNESS, SHADOW_DARKNESS * 1.02, SHADOW_DARKNESS * 1.13);
             color *= mix(vec3(1.0), shadowMul, shadow);
-            float lit = (1.0 - shadow) * smoothstep(0.0, 0.25, sunHeight);
-            color *= mix(vec3(1.0), vec3(1.04, 1.02, 0.97), lit * 0.55);
         }
 #endif
 #if DISTANCE_FOG

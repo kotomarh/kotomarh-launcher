@@ -1,9 +1,11 @@
 #version 120
 
-// Тени: лёгкая карта 1024 и дистанция 128 блоков — дёшево и достаточно красиво.
+// Тени: карта 512 и дистанция 64 блока — та же плотность пикселей, но в 4 раза дешевле.
+// shadowDistanceRenderMul ограничивает отрисовку кастеров теней ~48 блоками.
 #define SHADOWS 1 // [0 1]
-const int shadowMapResolution = 1024;
-const float shadowDistance = 128.0f;
+const int shadowMapResolution = 512;
+const float shadowDistance = 64.0f;
+const float shadowDistanceRenderMul = 0.75f;
 
 uniform sampler2D texture;
 
