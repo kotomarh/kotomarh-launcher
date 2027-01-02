@@ -19,3 +19,4 @@ option.COLOR_GRADE=Color grading
 option.WATER_EFFECTS=Water: reflections, waves, raindrops, rays and waterfall spray particles
 option.VIGNETTE=Vignette
 option.END_SKY=End sky: stars and a black hole
+option.HEAT_HAZE=Heat haze (above lava, in hot biomes and in the Nether)

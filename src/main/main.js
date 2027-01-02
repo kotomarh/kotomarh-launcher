@@ -741,6 +741,10 @@ function registerIpc() {
   ipcMain.handle('social:getBundle', wrap(async (id) => social.getBundle(id)));
   ipcMain.handle('social:checkBuild', wrap(async (id, opts) => social.checkBuild(id, opts || {})));
   ipcMain.handle('social:installBuild', wrap(async (id, opts) => social.installBuild(id, opts || {})));
+  ipcMain.handle('social:accountStatus', wrap(async () => social.accountStatus()));
+  ipcMain.handle('social:accountLogin', wrap(async (login, password, nick) => social.accountLogin(login, password, nick)));
+  ipcMain.handle('social:accountLogout', wrap(async () => social.accountLogout()));
+  ipcMain.handle('social:accountQr', wrap(async () => social.accountQr()));
 
   // ---------- ИИ-помощник ----------
   ipcMain.handle('ai:history', wrap(async () => ai.getHistory()));

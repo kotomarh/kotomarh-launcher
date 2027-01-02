@@ -649,7 +649,11 @@ async function handleExtraMessage(topic, p, msg) {
     changed = true;
   }
 
-  if (changed) { save(); emit(); }
+  if (changed) {
+    save();
+    emit();
+    try { social.kickStream(120); } catch {}
+  }
 }
 
 /* ---------------- скачивание и синхронизация ---------------- */
@@ -1146,6 +1150,7 @@ function createGroup(name) {
   save();
   try { social.kickStream(80); } catch {}
   emit();
+  try { social.accountSyncChanged(); } catch {}
   return gid;
 }
 
@@ -1166,6 +1171,7 @@ function removeGroup(gid) {
   sendRelay(groupTopic(gid), { t: 'grp-leave', gid, byId: me.id, from: { id: me.id, nick: me.nick }, at: Date.now() }).catch(() => {});
   try { social.kickStream(120); } catch {}
   emit();
+  try { social.accountSyncChanged(); } catch {}
   return true;
 }
 
@@ -1216,6 +1222,7 @@ async function respondInvite(gid, accept) {
   const g = state.groups[gid];
   sendRelay(groupTopic(gid), { t: 'grp-join', gid, from: { id: me.id, nick: me.nick }, at: Date.now() }).catch(() => {});
   publishSync(g);
+  try { social.accountSyncChanged(); } catch {}
   return true;
 }
 
@@ -1301,6 +1308,7 @@ async function shareWorld(gid, opts) {
   g.hosts[me.id] = { port, at: Date.now() };
   save();
   emit();
+  try { social.accountSyncChanged(); } catch {}
   const meta = normWorld(w, me.id, me.nick);
   await sendRelay(groupTopic(gid), { t: 'grp-world', gid, from: { id: me.id, nick: me.nick }, at: Date.now(), world: { ...meta, port } });
   emit();
@@ -1667,6 +1675,129 @@ async function restoreServing() {
 
 /* ---------------- служебное ---------------- */
 
+function exportSyncGroups() {
+  const out = [];
+  for (const gid of Object.keys(state.groups)) {
+    const g = state.groups[gid];
+    if (!g) continue;
+    out.push({
+      id: g.id,
+      name: g.name,
+      ownerId: g.ownerId,
+      ownerNick: g.ownerNick,
+      token: g.token,
+      createdAt: g.createdAt,
+      members: (g.members || []).slice(0, 120).map((m) => ({ id: m.id, nick: m.nick || '' })),
+      messages: (g.messages || []).slice(-80).map((m) => ({
+        mid: m.mid || '', fromId: m.fromId || '', nick: m.nick || '', text: m.text || '', at: m.at || 0,
+      })),
+      worlds: (g.worlds || []).map((w) => ({
+        id: w.id, title: w.title, worldName: w.worldName, ownerId: w.ownerId, ownerNick: w.ownerNick,
+        build: w.build ? { buildName: w.build.buildName || '', mc: w.build.mc || '', loader: w.build.loader || '', loaderVersion: w.build.loaderVersion || '' } : null,
+        port: Number(w.port) || 0, sharedAt: Number(w.sharedAt) || 0, updatedAt: Number(w.updatedAt) || 0,
+        play: w.play || null,
+      })),
+    });
+  }
+  return out;
+}
+
+function mergeSyncGroups(list) {
+  if (!Array.isArray(list) || !list.length) return false;
+  let changed = false;
+  const me = meInfo();
+  const isKm = (v) => /^KM-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/i.test(String(v || ''));
+  for (const raw of list.slice(0, 80)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const gid = String(raw.id || '');
+    if (!/^g[0-9a-f]{12}$/.test(gid)) continue;
+    const token = String(raw.token || '');
+    if (!/^[0-9a-f]{8,48}$/.test(token)) continue;
+    const members = [];
+    for (const m of Array.isArray(raw.members) ? raw.members.slice(0, 120) : []) {
+      if (!m) continue;
+      const id = String(m.id || '').toUpperCase();
+      if (!isKm(id)) continue;
+      members.push({ id, nick: String(m.nick || '').slice(0, 32) });
+    }
+    if (me.id && !members.some((m) => m.id === me.id)) members.push({ id: me.id, nick: me.nick || '' });
+    const name = String(raw.name || 'Группа').slice(0, 50) || 'Группа';
+    let g = state.groups[gid];
+    if (!g) {
+      g = normGroup({
+        id: gid, name, ownerId: String(raw.ownerId || ''), ownerNick: String(raw.ownerNick || '').slice(0, 32),
+        token, createdAt: Number(raw.createdAt) || Date.now(), members, messages: [], worlds: [], hosts: {},
+      });
+      for (const m of Array.isArray(raw.messages) ? raw.messages.slice(-80) : []) {
+        if (!m || typeof m.text !== 'string' || !m.text) continue;
+        const mid = String(m.mid || '');
+        if (!mid || g.messages.some((x) => x.mid === mid)) continue;
+        g.messages.push({ mid, fromId: String(m.fromId || ''), nick: String(m.nick || '').slice(0, 32), text: m.text.slice(0, MAX_MSG), at: Number(m.at) || Date.now() });
+      }
+      for (const w of Array.isArray(raw.worlds) ? raw.worlds : []) {
+        if (!w || !/^w[0-9a-f]{8}$/.test(String(w.id || ''))) continue;
+        g.worlds.push(normWorld({ ...w, id: String(w.id), ownerId: String(w.ownerId || raw.ownerId || '') }, String(w.ownerId || raw.ownerId || ''), String(w.ownerNick || raw.ownerNick || '')));
+      }
+      state.groups[gid] = g;
+      if (!state.activeId) state.activeId = gid;
+      changed = true;
+      continue;
+    }
+    for (const m of members) {
+      const cur = g.members.find((x) => x.id === m.id);
+      if (!cur) { g.members.push({ id: m.id, nick: m.nick }); changed = true; }
+      else if (m.nick && cur.nick !== m.nick) { cur.nick = m.nick; changed = true; }
+    }
+    if (raw.ownerId && g.ownerId && g.ownerId === raw.ownerId && raw.name && g.name !== name) { g.name = name; changed = true; }
+    if (!g.ownerNick && raw.ownerNick) { g.ownerNick = String(raw.ownerNick).slice(0, 32); changed = true; }
+    for (const m of Array.isArray(raw.messages) ? raw.messages.slice(-80) : []) {
+      if (!m || typeof m.text !== 'string' || !m.text) continue;
+      const mid = String(m.mid || '');
+      if (!mid || g.messages.some((x) => x.mid === mid)) continue;
+      g.messages.push({ mid, fromId: String(m.fromId || ''), nick: String(m.nick || '').slice(0, 32), text: m.text.slice(0, MAX_MSG), at: Number(m.at) || Date.now() });
+      changed = true;
+    }
+    if (g.messages.length > MAX_CHAT) g.messages = g.messages.slice(-MAX_CHAT);
+    for (const w of Array.isArray(raw.worlds) ? raw.worlds : []) {
+      if (!w || !/^w[0-9a-f]{8}$/.test(String(w.id || ''))) continue;
+      const wid = String(w.id);
+      let cur = g.worlds.find((x) => x.id === wid);
+      const ownerId = String(w.ownerId || raw.ownerId || '');
+      const ownerNick = String(w.ownerNick || raw.ownerNick || '');
+      if (!cur) {
+        cur = normWorld({ ...w, id: wid, ownerId }, ownerId, ownerNick);
+        g.worlds.push(cur);
+        changed = true;
+        continue;
+      }
+      if (cur.ownerId && ownerId && cur.ownerId !== ownerId) continue;
+      const title = String(w.title || cur.title || 'Мир').slice(0, 80);
+      const worldName = String(w.worldName || cur.worldName || '').slice(0, 120);
+      const port = Number(w.port) || 0;
+      const build = w.build && typeof w.build === 'object' ? {
+        buildName: String(w.build.buildName || '').slice(0, 60), mc: String(w.build.mc || '').slice(0, 30),
+        loader: normLoader(w.build.loader), loaderVersion: String(w.build.loaderVersion || '').slice(0, 40),
+      } : cur.build;
+      if (cur.title !== title) { cur.title = title; changed = true; }
+      if (worldName && cur.worldName !== worldName) { cur.worldName = worldName; changed = true; }
+      if (ownerNick && cur.ownerNick !== ownerNick) { cur.ownerNick = ownerNick; changed = true; }
+      if (port && cur.port !== port) { cur.port = port; changed = true; }
+      if (build && JSON.stringify(cur.build) !== JSON.stringify(build)) { cur.build = build; changed = true; }
+      if (Number(w.sharedAt) && cur.sharedAt !== Number(w.sharedAt)) { cur.sharedAt = Number(w.sharedAt); changed = true; }
+      if (Number(w.updatedAt) && cur.updatedAt !== Number(w.updatedAt)) { cur.updatedAt = Number(w.updatedAt); changed = true; }
+      if (w.play && typeof w.play === 'object' && w.play.byId && (!cur.play || cur.play.at !== Number(w.play.at))) {
+        cur.play = { byId: String(w.play.byId), byNick: String(w.play.byNick || '').slice(0, 32), at: Number(w.play.at) || 0 };
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    save();
+    emit();
+  }
+  return changed;
+}
+
 async function pollGroupTopics() {
   if (!initialized) return;
   const topics = activeTopics();
@@ -1693,6 +1824,8 @@ function init() {
     extraTopics: activeTopics,
     onExtraMessage: handleExtraMessage,
     onInboxExtra: handleInboxExtra,
+    getSyncGroups: exportSyncGroups,
+    mergeSyncGroups: mergeSyncGroups,
   });
   if (pollTimer) { try { clearInterval(pollTimer); } catch {} }
   pollTimer = setInterval(() => { pollGroupTopics().catch(() => {}); }, 45000);
@@ -1724,7 +1857,7 @@ function shutdown() {
   if (hashSaveTimer) { try { clearTimeout(hashSaveTimer); } catch {} hashSaveTimer = null; }
   saveHashCache();
   save();
-  try { social.setHooks({ extraTopics: null, onExtraMessage: null, onInboxExtra: null }); } catch {}
+  try { social.setHooks({ extraTopics: null, onExtraMessage: null, onInboxExtra: null, getSyncGroups: null, mergeSyncGroups: null }); } catch {}
   try { if (fileServer) fileServer.close(); } catch {}
   fileServer = null;
   try {
@@ -1739,5 +1872,6 @@ module.exports = {
   createGroup, removeGroup, setActive, inviteFriend, respondInvite, sendChat,
   listLocalWorlds, shareWorld, syncWorld, startGroupServer, installModToWorld,
   listWorldMods, removeModFromWorld, removeAllModsFromWorld, onServerChanged,
-  _test: { groupTopic, safeRel, safeWorldName, normLoader, buildManifest, handleHttp, ensureFileServer, resolveLocalBuild, activeTopics, handleExtraMessage },
+  exportSyncGroups, mergeSyncGroups,
+  _test: { groupTopic, safeRel, safeWorldName, normLoader, buildManifest, handleHttp, ensureFileServer, resolveLocalBuild, activeTopics, handleExtraMessage, exportSyncGroups, mergeSyncGroups },
 };

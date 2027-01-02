@@ -15,6 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const qrcode = require('qrcode-generator');
 const bus = require('./bus');
 const settings = require('./settings');
 const skins = require('./skins');
@@ -28,13 +29,13 @@ const TOPIC_I = 'kotomarh1i';
 // ntfy.sh бесплатно пропускает ~250 сообщений в сутки на IP, поэтому «я онлайн»
 // шлём редко (раз в 9 минут), а запас на потерю пакетов держим большим (25 минут).
 // Раньше heartbeat шёл раз в минуту и к вечеру упирался в лимит — человек «пропадал» из онлайна.
-const ONLINE_MS = 25 * 60 * 1000;  // 25 мин: heartbeat раз в 9 минут + запас
-const PRESENCE_EVERY = 9 * 60 * 1000; // heartbeat «я онлайн»
+const ONLINE_MS = 65 * 60 * 1000;  // 25 мин: heartbeat раз в 9 минут + запас
+const PRESENCE_EVERY = 30 * 60 * 1000; // heartbeat «я онлайн»
 const STREAM_WATCHDOG_MS = 180000; // стрим молчит дольше 3 мин — переподключаем
 const STREAM_RETRY_MIN = 3000;
 const STREAM_RETRY_MAX = 30000;
-const DAY_PRESENCE_LIMIT = 190;    // сколько сообщений в сутки максимум тратим на плановый heartbeat
-const DAY_MSG_LIMIT = 230;         // общий безопасный предел (реальный лимит ntfy.sh ~250/сутки на IP)
+const DAY_PRESENCE_LIMIT = 24;    // сколько сообщений в сутки максимум тратим на плановый heartbeat
+const DAY_MSG_LIMIT = 200;         // общий безопасный предел (реальный лимит ntfy.sh ~250/сутки на IP)
 const FORCE_MIN_GAP = 6000;        // принудительные публикации не чаще раза в 6 секунд (пачка событий запуска игры схлопывается в одну)
 const FALLBACK_POLL_EVERY = 40000; // если потоковый стрим не подключён — опрашиваем presence/инбокс сами
 const CHUNK = 2400;
@@ -68,12 +69,13 @@ let lastPublishErrorAt = 0;
 let relayQuotaUntil = 0;
 let streamConnected = false;
 // Хуки для модуля групп: дополнительные топики в общем стриме и обработчики входящих.
-const extraHooks = { extraTopics: null, onExtraMessage: null, onInboxExtra: null };
+const extraHooks = { extraTopics: null, onExtraMessage: null, onInboxExtra: null, getSyncGroups: null, mergeSyncGroups: null };
 function setHooks(h) {
   if (!h || typeof h !== 'object') return;
-  for (const k of ['extraTopics', 'onExtraMessage', 'onInboxExtra']) {
+  for (const k of ['extraTopics', 'onExtraMessage', 'onInboxExtra', 'getSyncGroups', 'mergeSyncGroups']) {
     if (typeof h[k] === 'function' || h[k] === null) extraHooks[k] = h[k];
   }
+  if (typeof h.getSyncGroups === 'function' && typeof h.mergeSyncGroups === 'function') accountSyncKick();
 }
 const signature = new Map(); // friendId → строка для отслеживания изменений
 let streamAbort = null;
@@ -93,6 +95,248 @@ const pendingReq = new Map(); // reqId → { parts, total, at, resolve, reject, 
 const headCache = new Map(); // friendId → { nick, dataUrl }
 const buildCache = { files: {}, sig: '' };
 let reqSeq = 0;
+
+/* ---------------- синхронизация контактов и групп между устройствами аккаунта ---------------- */
+const SYNC_CHUNK = 2200;
+const SYNC_MAX_TOTAL = 90;
+let syncSrc = 'pc-' + crypto.randomBytes(6).toString('hex');
+let syncParts = new Map();
+let syncDone = new Map();
+let syncPolling = false;
+let syncLastPollSec = 0;
+let syncPublishTimer = null;
+let syncWantTimer = null;
+let syncKickTimer = null;
+let syncLastKey = '';
+let syncPublishForce = false;
+
+function syncTopicNow() {
+  const a = readAccount();
+  if (!a) return '';
+  try {
+    const pass = Buffer.from(a.password, 'base64').toString('utf8');
+    return authTopic(a.login, pass);
+  } catch { return ''; }
+}
+
+function cleanSyncFriends(friends) {
+  if (!Array.isArray(friends)) return [];
+  const out = [];
+  const seenIds = new Set();
+  for (const f of friends.slice(0, 500)) {
+    const id = normalizeId(f && f.id);
+    if (!id) continue;
+    if (identity && id === identity.id) continue;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    const nick = String((f && f.nick) || '').trim().slice(0, 32);
+    out.push({ id, nick, addedAt: Number(f && f.addedAt) || Date.now() });
+  }
+  return out;
+}
+
+function buildAccountSnapshot() {
+  const groups = extraHooks.getSyncGroups ? (extraHooks.getSyncGroups() || []) : [];
+  return {
+    v: 1,
+    at: Date.now(),
+    friends: (state && Array.isArray(state.friends) ? state.friends : []).map((f) => ({
+      id: normalizeId(f.id), nick: String(f.nick || '').slice(0, 32), addedAt: Number(f.addedAt) || Date.now(),
+    })).filter((f) => f.id),
+    remFriends: (state && state.removedFriends ? Object.keys(state.removedFriends) : []).map((id) => ({
+      id, at: Number(state.removedFriends[id]) || 0,
+    })).filter((x) => normalizeId(x.id) && x.at),
+    groups: Array.isArray(groups) ? groups : [],
+  };
+}
+
+function snapshotContentKey(snap) {
+  snap = snap || {};
+  return JSON.stringify({ friends: snap.friends || [], remFriends: snap.remFriends || [], groups: snap.groups || [] });
+}
+
+async function publishAccountSnapshot(force) {
+  if (!initialized || !identity || !state) return false;
+  if (quotaWaitLeftMs() > 0) return false;
+  const topic = syncTopicNow();
+  if (!topic) return false;
+  const snapObj = buildAccountSnapshot();
+  const key = snapshotContentKey(snapObj);
+  if (!force && key === syncLastKey) return false;
+  const b64 = Buffer.from(JSON.stringify(snapObj), 'utf8').toString('base64');
+  const total = Math.ceil(b64.length / SYNC_CHUNK);
+  if (total < 1 || total > SYNC_MAX_TOTAL) return false;
+  const snap = 's' + crypto.randomBytes(4).toString('hex') + '-' + Date.now().toString(36);
+  const at = Date.now();
+  syncLastKey = key;
+  for (let idx = 0; idx < total; idx++) {
+    const data = b64.slice(idx * SYNC_CHUNK, (idx + 1) * SYNC_CHUNK);
+    try {
+      await publish(topic, { t: 'acc-sync', v: 1, src: syncSrc, snap, at, idx, total, data }, { noCount: true, timeout: 9000 });
+    } catch {
+      syncLastKey = '';
+      return false;
+    }
+  }
+  return true;
+}
+
+function scheduleAccountSyncPublish(ms = 1500, force = false) {
+  if (!initialized || !readAccount()) return;
+  if (force) syncPublishForce = true;
+  if (syncPublishTimer) return;
+  syncPublishTimer = setTimeout(() => {
+    syncPublishTimer = null;
+    const f = syncPublishForce;
+    syncPublishForce = false;
+    publishAccountSnapshot(f).catch(() => {});
+  }, Math.max(100, Number(ms) || 1500));
+  if (syncPublishTimer.unref) syncPublishTimer.unref();
+}
+
+function scheduleSyncWant(ms = 1800) {
+  if (!initialized || !readAccount()) return;
+  if (quotaWaitLeftMs() > 0) return;
+  if (syncWantTimer) clearTimeout(syncWantTimer);
+  syncWantTimer = setTimeout(() => {
+    syncWantTimer = null;
+    if (quotaWaitLeftMs() > 0) return;
+    const topic = syncTopicNow();
+    if (!topic) return;
+    const at = Date.now();
+    publish(topic, { t: 'acc-sync-want', v: 1, src: syncSrc, at }, { noCount: true, timeout: 7000 }).catch(() => {});
+  }, Math.max(100, Number(ms) || 1800));
+  if (syncWantTimer.unref) syncWantTimer.unref();
+}
+
+/** Вызывается при изменении друзей/групп на этом устройстве. */
+function accountSyncChanged() { scheduleAccountSyncPublish(1200); }
+
+/** Вызывается после регистрации групп-хуков (groups.init). */
+function accountSyncKick() {
+  if (!initialized || !readAccount()) return;
+  if (syncKickTimer) return;
+  syncKickTimer = setTimeout(() => {
+    syncKickTimer = null;
+    if (quotaWaitLeftMs() > 0) return;
+    pollAccountSync().catch(() => {});
+    scheduleAccountSyncPublish(600);
+    scheduleSyncWant(900);
+  }, 2500);
+  if (syncKickTimer.unref) syncKickTimer.unref();
+}
+
+function applyAccountSnapshot(snap) {
+  if (!snap || typeof snap !== 'object' || !state) return false;
+  let changed = false;
+  const newIds = [];
+  if (!state.removedFriends || typeof state.removedFriends !== 'object') state.removedFriends = {};
+  for (const rr of Array.isArray(snap.remFriends) ? snap.remFriends.slice(0, 500) : []) {
+    const id = normalizeId(rr && rr.id);
+    const at = Number(rr && rr.at) || 0;
+    if (!id || !at) continue;
+    if (at > (Number(state.removedFriends[id]) || 0)) { state.removedFriends[id] = at; changed = true; }
+    const before = state.friends.length;
+    state.friends = state.friends.filter((x) => !(x && normalizeId(x.id) === id && Number(x.addedAt || 0) <= at));
+    if (state.friends.length !== before) changed = true;
+  }
+  for (const rf of cleanSyncFriends(snap.friends)) {
+    const tomb = Number(state.removedFriends[rf.id]) || 0;
+    if (tomb && tomb >= (rf.addedAt || 0)) continue;
+    if (tomb) { delete state.removedFriends[rf.id]; changed = true; }
+    let f = state.friends.find((x) => x && normalizeId(x.id) === rf.id);
+    if (!f) {
+      f = { id: rf.id, nick: rf.nick || rf.id, addedAt: rf.addedAt || Date.now(), profile: null, lastSeen: 0, headNick: '' };
+      state.friends.push(f);
+      newIds.push(rf.id);
+      changed = true;
+    } else {
+      if (rf.nick && rf.nick !== f.nick && (!f.nick || f.nick === f.id || rf.nick !== rf.id)) {
+        f.nick = rf.nick; changed = true;
+      }
+      if (rf.addedAt && rf.addedAt < (Number(f.addedAt) || Date.now())) { f.addedAt = rf.addedAt; changed = true; }
+    }
+  }
+  if (extraHooks.mergeSyncGroups) {
+    try { if (extraHooks.mergeSyncGroups(Array.isArray(snap.groups) ? snap.groups : [])) changed = true; } catch {}
+  }
+  if (changed) {
+    save();
+    bus.emit('social:event', { type: newIds.length ? 'newfriend' : 'state' });
+    if (newIds.length) {
+      kickStream(120);
+      for (const id of newIds) { try { sendHello(id).catch(() => {}); } catch {} }
+    }
+    scheduleAccountSyncPublish(1800, true);
+  }
+  return changed;
+}
+
+function handleAccountSyncPayload(p) {
+  if (!p || typeof p !== 'object') return;
+  if (p.src && syncSrc && p.src === syncSrc) return;
+  if (p.t === 'acc-sync-want') {
+    if (!syncPublishTimer) scheduleAccountSyncPublish(500 + Math.floor(Math.random() * 1200), true);
+    return;
+  }
+  if (p.t !== 'acc-sync' || p.v !== 1) return;
+  const src = String(p.src || '').slice(0, 32);
+  const snap = String(p.snap || '').slice(0, 48);
+  const idx = Number(p.idx);
+  const total = Number(p.total);
+  const data = String(p.data || '');
+  if (!src || !snap || !Number.isInteger(idx) || !Number.isInteger(total) || total < 1 || total > SYNC_MAX_TOTAL || idx < 0 || idx >= total || !data) return;
+  const key = src + ':' + snap;
+  if (syncDone.has(key)) return;
+  let rec = syncParts.get(key);
+  if (!rec) {
+    rec = { total, parts: new Array(total), got: 0, at: Date.now() };
+    syncParts.set(key, rec);
+  }
+  if (rec.total !== total) { syncParts.delete(key); return; }
+  if (rec.parts[idx] == null) { rec.parts[idx] = data; rec.got++; }
+  if (rec.got < total) return;
+  syncParts.delete(key);
+  syncDone.set(key, Date.now());
+  if (syncDone.size > 120) {
+    const arr = Array.from(syncDone.entries()).sort((a, b) => b[1] - a[1]).slice(0, 80);
+    syncDone = new Map(arr);
+  }
+  try {
+    const json = Buffer.from(rec.parts.join(''), 'base64').toString('utf8');
+    const obj = JSON.parse(json);
+    applyAccountSnapshot(obj);
+  } catch {}
+}
+
+async function handleSyncMessage(obj) {
+  if (!obj || obj.event !== 'message' || typeof obj.message !== 'string') return;
+  let p;
+  try { p = JSON.parse(obj.message); } catch { return; }
+  handleAccountSyncPayload(p);
+}
+
+async function pollAccountSync() {
+  if (!initialized || !state || syncPolling) return;
+  if (quotaWaitLeftMs() > 0) return;
+  const topic = syncTopicNow();
+  if (!topic) return;
+  syncPolling = true;
+  const epoch = accountEpoch;
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const since = syncLastPollSec || (nowSec - 7 * 24 * 3600);
+    const msgs = await pollTopicList([topic], since);
+    syncLastPollSec = Math.max(syncLastPollSec, nowSec - 5);
+    if (epoch !== accountEpoch || !initialized) return;
+    for (const m of msgs || []) {
+      if (!m || typeof m.message !== 'string') continue;
+      let p;
+      try { p = JSON.parse(m.message); } catch { continue; }
+      handleAccountSyncPayload(p);
+    }
+  } catch {} finally { syncPolling = false; }
+}
 
 /* ---------------- пути и состояние ---------------- */
 
@@ -137,6 +381,7 @@ function accountDir() {
   return dir;
 }
 function identityFile() { return path.join(accountDir(), 'identity.json'); }
+function accountFile() { return path.join(accountDir(), 'account.json'); }
 function stateFile() { return path.join(accountDir(), 'state.json'); }
 function headsDir() { return ensureDir(path.join(root(), 'heads')); }
 function buildCacheFile() { return path.join(root(), 'build-cache.json'); }
@@ -153,11 +398,20 @@ function normalizeId(input) {
   return formatId(raw);
 }
 function topicKey(id) {
-  return String(id || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+  // ntfy.sh topics are case-sensitive: Android uses lowercase hex12 in inbox/presence topics
+  return String(id || '').toLowerCase().replace(/[^0-9a-f]/g, '');
 }
 
 function loadIdentity() {
+  const acc = readAccount();
   let data = readJson(identityFile(), null);
+  if (acc) {
+    const id = normalizeId(acc.id);
+    if (data && normalizeId(data.id) === id) return data;
+    data = { id, createdAt: (data && data.createdAt) || acc.linkedAt || Date.now(), linked: true };
+    writeJson(identityFile(), data);
+    return data;
+  }
   if (!data || !normalizeId(data.id)) {
     const hex = crypto.randomBytes(6).toString('hex');
     data = { id: formatId(hex), createdAt: Date.now() };
@@ -166,11 +420,157 @@ function loadIdentity() {
   return data;
 }
 
+/* ---------------- Kotomarh-аккаунт (логин + пароль, QR-привязка) ---------------- */
+
+function normLogin(login) {
+  return String(login || '').trim().toLowerCase();
+}
+
+function deriveId(login, password) {
+  const h = crypto.createHash('sha256')
+    .update('kotomarh-account-v1|' + normLogin(login) + '|' + String(password || ''))
+    .digest('hex')
+    .slice(0, 12);
+  return formatId(h);
+}
+
+function authTopic(login, password) {
+  const key = crypto.createHash('sha256')
+    .update('kotomarh-auth-v1|' + normLogin(login) + '|' + String(password || ''))
+    .digest('hex')
+    .slice(0, 24);
+  return 'kotomarh1a' + key;
+}
+
+async function publishAuthRecord() {
+  const a = readAccount();
+  if (!a) return false;
+  try {
+    const pass = Buffer.from(a.password, 'base64').toString('utf8');
+    return await publish(authTopic(a.login, pass), {
+      t: 'auth', v: 1, login: a.login, id: normalizeId(a.id), nick: a.nick || '', updatedAt: Date.now(),
+    }, { noCount: true });
+  } catch {
+    return false;
+  }
+}
+
+async function lookupAuthId(login, password) {
+  try {
+    const since = Math.floor(Date.now() / 1000) - 7 * 24 * 3600;
+    const msgs = await pollTopicList([authTopic(login, password)], since);
+    let found = null;
+    const want = normLogin(login);
+    for (const m of msgs || []) {
+      try {
+        const p = JSON.parse(m.message);
+        if (!p || p.t !== 'auth' || normLogin(p.login) !== want) continue;
+        const id = normalizeId(p.id);
+        if (id) found = id;
+      } catch {}
+    }
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+function readAccount() {
+  const a = readJson(accountFile(), null);
+  if (!a || !a.login || !a.password || !normalizeId(a.id)) return null;
+  return a;
+}
+
+function accountStatus() {
+  const a = readAccount();
+  if (a) return { linked: true, login: a.login, id: normalizeId(a.id), nick: a.nick || '', linkedAt: a.linkedAt || 0 };
+  return { linked: false, login: '', id: identity ? identity.id : '', nick: '' };
+}
+
+function validateCredentials(login, password) {
+  const l = normLogin(login);
+  if (!/^[a-z0-9_.-]{3,32}$/.test(l)) throw new Error('Логин: 3–32 символа, латиница, цифры, точка, дефис или подчёркивание');
+  const p = String(password || '');
+  if (p.length < 4 || p.length > 64) throw new Error('Пароль: от 4 до 64 символов');
+  return { login: l, password: p };
+}
+
+function announceAfterReload() {
+  if (!initialized || !identity || !state) return;
+  publishAuthRecord().catch(() => {});
+  publishPresence({ force: true }).catch(() => {});
+  for (const f of state.friends || []) {
+    try { sendHello(f.id).catch(() => {}); } catch {}
+  }
+}
+
+/**
+ * Сохраняет логин+пароль для входа с телефона. Существующий KM-ID профиля НЕ меняется:
+ * он записывается в auth-запись (логин+пароль -> ID), чтобы Android с теми же данными получил тот же ID.
+ */
+async function accountLogin(login, password, nick) {
+  const cred = validateCredentials(login, password);
+  const prev = readJson(identityFile(), null);
+  const prevId = prev && normalizeId(prev.id) ? normalizeId(prev.id) : null;
+  const foundId = prevId ? null : await lookupAuthId(cred.login, cred.password);
+  const id = prevId || foundId || deriveId(cred.login, cred.password);
+  const s = settings.getSettings() || {};
+  const nickClean = String(nick || s.nickname || cred.login).trim().slice(0, 32) || cred.login;
+  const acc = {
+    login: cred.login,
+    password: Buffer.from(cred.password, 'utf8').toString('base64'),
+    id,
+    nick: nickClean,
+    linkedAt: Date.now(),
+  };
+  writeJson(accountFile(), acc);
+  writeJson(identityFile(), { id, createdAt: (prev && prev.createdAt) || Date.now(), linked: true });
+  if (initialized) {
+    reloadAccount();
+    announceAfterReload();
+  } else {
+    resetRuntime();
+  }
+  return { account: accountStatus(), preserved: id === prevId };
+}
+
+function accountLogout() {
+  try { if (fs.existsSync(accountFile())) fs.unlinkSync(accountFile()); } catch {}
+  const prev = readJson(identityFile(), null);
+  const id = (prev && normalizeId(prev.id)) || formatId(crypto.randomBytes(6).toString('hex'));
+  writeJson(identityFile(), { id, createdAt: (prev && prev.createdAt) || Date.now() });
+  if (initialized) {
+    reloadAccount();
+    announceAfterReload();
+  } else {
+    resetRuntime();
+  }
+  return { account: accountStatus() };
+}
+
+function accountQr() {
+  const a = readAccount();
+  if (!a) throw new Error('Сначала сохраните логин и пароль для входа с телефона');
+  const payload = 'kotomarh://account?d=' + encodeURIComponent(JSON.stringify({
+    t: 'kotomarh-account', v: 1, login: a.login,
+    password: Buffer.from(a.password, 'base64').toString('utf8'),
+    id: normalizeId(a.id), nick: a.nick || '',
+  }));
+  const qr = qrcode(0, 'M');
+  qr.addData(payload, 'Byte');
+  qr.make();
+  let svg;
+  try { svg = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true }); }
+  catch { svg = qr.createSvgTag(4, 4); }
+  return { login: a.login, id: normalizeId(a.id), nick: a.nick || '', payload, svg };
+}
+
 function defaultState() {
   return {
     version: 1,
     bio: '',
     friends: [], // { id, nick, addedAt, profile, lastSeen, headNick }
+    removedFriends: {}, // id -> время удаления (чтобы удаление не «воскресало» с другого устройства)
     stats: { totalSec: 0, sessions: 0, byVersion: {} },
     activeSession: null,
     chats: {},
@@ -178,7 +578,8 @@ function defaultState() {
     bundles: {},
     seen: [], // [[id, time], ...]
     dayKey: '', // день (локальная дата), к которому относится dayMsgs
-    dayMsgs: 0, // сколько сообщений отправлено через релей за этот день
+    dayMsgs: 0,
+    quotaUntil: 0, // сколько сообщений отправлено через релей за этот день
   };
 }
 
@@ -197,6 +598,13 @@ function loadState() {
         headNick: f.headNick || '',
       }));
     }
+    if (raw.removedFriends && typeof raw.removedFriends === 'object') {
+      for (const k of Object.keys(raw.removedFriends)) {
+        const id = normalizeId(k);
+        const at = Number(raw.removedFriends[k]) || 0;
+        if (id && at) s.removedFriends[id] = at;
+      }
+    }
     if (raw.stats && typeof raw.stats === 'object') {
       s.stats.totalSec = Math.max(0, Number(raw.stats.totalSec) || 0);
       s.stats.sessions = Math.max(0, Number(raw.stats.sessions) || 0);
@@ -209,6 +617,7 @@ function loadState() {
     s.seen = Array.isArray(raw.seen) ? raw.seen.filter((x) => Array.isArray(x) && x[0]) : [];
     s.dayKey = typeof raw.dayKey === 'string' ? raw.dayKey : '';
     s.dayMsgs = Math.max(0, Number(raw.dayMsgs) || 0);
+    s.quotaUntil = Math.max(0, Number(raw.quotaUntil) || 0);
   }
   return s;
 }
@@ -291,6 +700,12 @@ function relayHttpError(res, txt) {
 }
 
 async function publish(topic, payload, opts = {}) {
+  if (quotaWaitLeftMs() > 0) {
+    const err = new Error(lastPublishError || 'Лимит ntfy.sh исчерпан, попробуйте позже.');
+    err.status = 429;
+    err.quotaBlocked = true;
+    throw err;
+  }
   const epoch = accountEpoch;
   const res = await fetchWithTimeout(`${NTFY}/${topic}`, {
     method: 'PUT',
@@ -300,8 +715,10 @@ async function publish(topic, payload, opts = {}) {
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
     const err = relayHttpError(res, txt);
-    if (err.retryAfterSec) {
-      relayQuotaUntil = Math.max(relayQuotaUntil, Date.now() + Math.max(10, Number(err.retryAfterSec) || 0) * 1000);
+    if (res.status === 429) {
+      const until = Date.now() + Math.max(10, Number(err.retryAfterSec) || 20) * 1000;
+      relayQuotaUntil = Math.max(relayQuotaUntil, until);
+      if (state) { state.quotaUntil = Math.max(Number(state.quotaUntil) || 0, until); save(); }
     }
     throw err;
   }
@@ -347,6 +764,8 @@ function wantedStreamTopics() {
   for (const f of state.friends) {
     if (f && f.id && f.id !== identity.id) list.push(presenceTopic(f.id));
   }
+  const st = syncTopicNow();
+  if (st) list.push(st);
   if (extraHooks.extraTopics) {
     try {
       for (const t of extraHooks.extraTopics() || []) if (t) list.push(String(t));
@@ -461,6 +880,10 @@ async function handleStreamMessage(obj) {
       if (epoch !== accountEpoch || !initialized || !identity || identity.id !== myId) return;
       // Появился новый друг (взаимное hello) — переподключаемся, чтобы слушать его presence-топик
       if (wantedStreamTopics() !== streamTopics) kickStream(80);
+      return;
+    }
+    if (syncTopicNow() && String(obj.topic || '') === syncTopicNow()) {
+      await handleSyncMessage(obj);
       return;
     }
     if (!String(obj.topic || '').startsWith(TOPIC_P)) {
@@ -656,7 +1079,9 @@ function myPresence() {
 }
 
 function quotaWaitLeftMs() {
-  return relayQuotaUntil > Date.now() ? relayQuotaUntil - Date.now() : 0;
+  const st = state && Number(state.quotaUntil) ? Number(state.quotaUntil) : 0;
+  const until = Math.max(relayQuotaUntil, st);
+  return until > Date.now() ? until - Date.now() : 0;
 }
 
 async function publishPresence(opts = {}) {
@@ -684,8 +1109,9 @@ async function publishPresence(opts = {}) {
   } catch (e) {
     if (e && (e.relayCode === 42908 || (e.status === 429 && e.retryAfterSec))) {
       // Суточный лимит общий для чатов и статусов: запоминаем, когда релей снова оживёт.
-      const until = Date.now() + Math.max(30, Number(e.retryAfterSec) || 0) * 1000;
+      const until = Date.now() + Math.max(30, Number(e.retryAfterSec) || 20) * 1000;
       relayQuotaUntil = Math.max(relayQuotaUntil, until);
+      if (state) { state.quotaUntil = Math.max(Number(state.quotaUntil) || 0, until); save(); }
     }
     if (e && e.message) { lastPublishError = e.message; lastPublishErrorAt = Date.now(); }
     return false;
@@ -955,7 +1381,11 @@ async function handleInbox(msg) {
   if (!p || typeof p !== 'object' || !p.t) return;
   const from = p.from && typeof p.from === 'object' ? p.from : {};
   const fromId = normalizeId(from.id);
-  if (!fromId || fromId === identity.id) return;
+  if (!fromId) return;
+  const selfFrom = fromId === identity.id;
+  // Свои же сообщения обычно игнорируем; исключение — запрос сборки со своего Android-устройства
+  // (device:'android'), чтобы ПК мог отдать сборку на телефон через тот же инбокс.
+  if (selfFrom && !(p.t === 'build-req' && p.device)) return;
 
   if (p.t === 'hello' || p.t === 'presence') {
     let f = findFriend(fromId);
@@ -1006,8 +1436,8 @@ async function handleInbox(msg) {
   }
 
   if (p.t === 'build-req') {
-    const f = findFriend(fromId);
-    if (!f) return;
+    const f = selfFrom ? null : findFriend(fromId);
+    if (!selfFrom && !f) return;
     const reqId = String(p.reqId || '').slice(0, 40);
     if (!reqId) return;
     const mine = () => (epoch === accountEpoch && initialized && identity && identity.id === myId);
@@ -1219,6 +1649,7 @@ function getState() {
       server: serverPresence(),
     },
     friends: state.friends.map(viewFriend),
+    account: accountStatus(),
     note: relayNote,
     relayOk: relayOk(),
     relay: {
@@ -1253,6 +1684,7 @@ async function addFriend(idInput) {
   if (nid === identity.id) throw new Error('Это ваш собственный ID — его нельзя добавить в друзья');
   if (findFriend(nid)) throw new Error('Этот друг уже есть в списке');
   const f = { id: nid, nick: '', addedAt: Date.now(), profile: null, lastSeen: 0, headNick: '' };
+  if (state.removedFriends) delete state.removedFriends[nid];
   state.friends.push(f);
   save();
   try {
@@ -1264,7 +1696,7 @@ async function addFriend(idInput) {
     throw new Error('Не удалось отправить запрос другу через релей ntfy.sh: ' + (e.message || 'нет связи'));
   }
   // Друг добавлен: сразу подписываемся на его presence-топик (hello-ответ и presence придут стримом)
-  if (initialized) kickStream(120);
+  if (initialized) { kickStream(120); accountSyncChanged(); }
   return getState();
 }
 
@@ -1277,8 +1709,10 @@ function removeFriend(id) {
   delete state.bundles[f.id];
   try { const h = path.join(headsDir(), `${topicKey(f.id)}.png`); if (fs.existsSync(h)) fs.unlinkSync(h); } catch {}
   _headsCache.delete(topicKey(f.id));
+  if (!state.removedFriends || typeof state.removedFriends !== 'object') state.removedFriends = {};
+  state.removedFriends[f.id] = Date.now();
   save();
-  if (initialized) kickStream(120);
+  if (initialized) { kickStream(120); accountSyncChanged(); }
   return getState();
 }
 
@@ -1745,8 +2179,30 @@ function init(initialGameStatus, initialServerStatus) {
     } catch {}
   }, 30000);
   const t3 = setInterval(() => { refreshPublicIp().catch(() => {}); }, 5 * 60 * 1000);
-  for (const t of [t1, t2, t3]) { if (t.unref) t.unref(); }
-  timers = [t1, t2, t3];
+  const t4 = setInterval(() => { if (readAccount()) publishAuthRecord().catch(() => {}); }, 6 * 60 * 60 * 1000);
+  const t6 = setInterval(() => {
+    try {
+      if (!readAccount() || quotaWaitLeftMs() > 0) return;
+      if (!syncLastKey) {
+        scheduleAccountSyncPublish(300);
+        scheduleSyncWant(900);
+      }
+      pollAccountSync().catch(() => {});
+    } catch {}
+  }, 45000);
+  const t7 = setInterval(() => {
+    try {
+      if (!readAccount() || quotaWaitLeftMs() > 0) return;
+      scheduleAccountSyncPublish(300, true);
+      scheduleSyncWant(1500);
+    } catch {}
+  }, 12 * 60 * 60 * 1000);
+  for (const t of [t1, t2, t3, t4, t6, t7]) { if (t.unref) t.unref(); }
+  timers = [t1, t2, t3, t4, t6, t7];
+  if (readAccount()) {
+    publishAuthRecord().catch(() => {});
+    accountSyncKick();
+  }
   // Раз в минуту обновляем «онлайн» у друзей в UI, если что-то поменялось
   const t5 = setInterval(() => {
     try {
@@ -1774,6 +2230,9 @@ function stopRuntime(offline) {
   timers = [];
   if (streamRetryTimer) { try { clearTimeout(streamRetryTimer); } catch {} streamRetryTimer = null; }
   if (publishSoonTimer) { try { clearTimeout(publishSoonTimer); } catch {} publishSoonTimer = null; }
+  if (syncPublishTimer) { try { clearTimeout(syncPublishTimer); } catch {} syncPublishTimer = null; }
+  if (syncWantTimer) { try { clearTimeout(syncWantTimer); } catch {} syncWantTimer = null; }
+  if (syncKickTimer) { try { clearTimeout(syncKickTimer); } catch {} syncKickTimer = null; }
   publishSoonForce = false;
   if (streamAbort) { try { streamAbort.abort(); } catch {} streamAbort = null; }
   streamConnected = false;
@@ -1835,6 +2294,16 @@ function resetRuntime() {
   buildCache.files = {};
   buildCache.sig = '';
   onlineMemo.clear();
+  syncSrc = 'pc-' + crypto.randomBytes(4).toString('hex');
+  syncLastKey = '';
+  syncPublishForce = false;
+  syncParts = new Map();
+  syncDone = new Map();
+  syncPolling = false;
+  syncLastPollSec = 0;
+  syncPublishTimer = null;
+  syncWantTimer = null;
+  syncKickTimer = null;
   activeAccountKey = '';
 }
 
@@ -1869,9 +2338,11 @@ module.exports = {
   init, shutdown, isInitialized, forgetAccount,
   getState, setBio, addFriend, removeFriend, sendMessage, markRead, getChat,
   requestBuild, getBundle, checkBuild, installBuild, syncGame, onLan, syncServer, accountChanged, reloadAccount,
+  accountStatus, accountLogin, accountLogout, accountQr, deriveId,
   normalizeId, formatId,
   buildInfoFor: (info, withManifest) => buildInfo(!!withManifest, info),
   // для модуля групп и тестов
   setHooks, kickStream, publishRelay: publish, inboxTopic, quotaWaitLeftMs, pollTopicList,
+  accountSyncChanged, accountSyncKick, pollAccountSync,
   _paths: { identityFile, stateFile, headsDir },
 };

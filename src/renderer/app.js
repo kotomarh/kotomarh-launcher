@@ -7278,6 +7278,7 @@ function renderSocial() {
       <div class="social-me-stat"><span>Наиграно</span><b>${esc(fmtPlaytime(stats.totalSec || 0))} · сессий: ${stats.sessions || 0}</b></div>`;
   }
   const note = $('#friendsNote'); if (note && d.note) note.textContent = d.note;
+  renderSocialAccount(d.account);
 
   // Список друзей
   const list = $('#friendsList');
@@ -8099,7 +8100,70 @@ async function downloadFriendBuild(id) {
 
 /* ----- Привязка событий ----- */
 
+function renderSocialAccount(acc) {
+  const st = $('#meAccStatus');
+  const form = $('#meAccForm');
+  const linked = $('#meAccLinked');
+  if (!st || !form || !linked) return;
+  const a = acc || {};
+  if (a.linked) {
+    st.innerHTML = `<span class="chip online">Вход с телефона включён</span><span class="chip">Логин: ${esc(a.login || '')}</span><span class="chip">ID: ${esc(a.id || '')}</span>`;
+    form.classList.add('hidden');
+    linked.classList.remove('hidden');
+  } else {
+    st.innerHTML = `<span class="chip">Ваш KM-ID</span><span class="chip">ID: ${esc(a.id || '')}</span>`;
+    form.classList.remove('hidden');
+    linked.classList.add('hidden');
+    const qr = $('#meAccQr');
+    if (qr) { qr.classList.add('hidden'); qr.innerHTML = ''; }
+  }
+}
+
 function bindSocial() {
+  on('#meAccLoginBtn', 'click', async () => {
+    const loginEl = $('#meAccLogin');
+    const passEl = $('#meAccPass');
+    const btn = $('#meAccLoginBtn');
+    const login = (loginEl && loginEl.value || '').trim();
+    const pass = (passEl && passEl.value) || '';
+    if (!login || !pass) { toast('Введите логин и пароль', 'error'); return; }
+    btn.disabled = true;
+    try {
+      const res = await api.social.accountLogin(login, pass);
+      if (passEl) passEl.value = '';
+      if (res && res.account) {
+        const d = socialData();
+        if (d) d.account = res.account;
+        renderSocialAccount(res.account);
+      }
+      const keptId = res && res.account && res.account.id ? ' — ваш KM-ID ' + res.account.id + ' сохранён' : '';
+      toast('Вход с телефона сохранён: ' + login + keptId, 'success', 5000);
+      await loadSocial(true);
+    } catch (e) {
+      toast('Не удалось войти: ' + ((e && e.message) || e), 'error', 6000);
+    } finally { btn.disabled = false; }
+  });
+  on('#meAccPass', 'keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const b = $('#meAccLoginBtn'); if (b) b.click(); } });
+  on('#meAccLogoutBtn', 'click', async () => {
+    try {
+      const res = await api.social.accountLogout();
+      if (res && res.account) { const d = socialData(); if (d) d.account = res.account; renderSocialAccount(res.account); }
+      toast('Вход с телефона отключён — KM-ID, друзья и группы сохранены', 'info', 4500);
+      await loadSocial(true);
+    } catch (e) { toast('Не удалось выйти: ' + ((e && e.message) || e), 'error', 5000); }
+  });
+  on('#meAccQrBtn', 'click', async () => {
+    const box = $('#meAccQr');
+    if (!box) return;
+    try {
+      const q = await api.social.accountQr();
+      box.innerHTML = `<div class="social-qr-wrap">${q.svg}</div>` +
+        `<div class="social-qr-info">Логин: <b>${esc(q.login || '')}</b> · ID: <b>${esc(q.id || '')}</b><br>` +
+        `На телефоне откройте Kotomarh Launcher → «Друзья» → «Сканировать QR с ПК» и отсканируйте код. В QR есть пароль — не показывайте его посторонним.</div>`;
+      box.classList.remove('hidden');
+      toast('QR-код готов — отсканируйте его в Android-приложении', 'success', 4000);
+    } catch (e) { toast('Не удалось создать QR: ' + ((e && e.message) || e), 'error', 5000); }
+  });
   on('#btnCopyId', 'click', () => { const d = socialData(); if (d && d.me) copyToClipboard(d.me.id, 'Ваш ID скопирован — отправьте его другу'); });
   on('#btnSaveBio', 'click', () => saveMyBio());
   on('#meBioInput', 'keydown', (e) => {

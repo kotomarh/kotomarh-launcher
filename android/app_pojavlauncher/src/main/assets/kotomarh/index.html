@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0f14">
+<title>Kotomarh Launcher</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <aside class="rail" aria-label="Разделы">
+    <div class="rail-brand">
+      <img src="icon.png" alt="" class="brand-logo">
+      <div>
+        <div class="brand-name">Kotomarh</div>
+        <div class="brand-sub">Launcher</div>
+      </div>
+    </div>
+    <nav class="rail-nav" id="railNav"></nav>
+    <div class="rail-foot">
+      <div class="rail-note">Android-версия на ядре PojavLauncher. Minecraft Java Edition в кармане.</div>
+      <div class="muted small" id="railVersion"></div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <img src="icon.png" alt="" class="top-logo">
+        <div>
+          <div class="brand-name">Kotomarh</div>
+          <div class="brand-sub">Launcher</div>
+        </div>
+      </div>
+      <button type="button" class="account-chip" id="topAccount" data-goto="accounts" aria-label="Аккаунты">
+        <span class="dot"></span><span>Аккаунты</span>
+      </button>
+    </header>
+    <main id="view" class="view" role="main"></main>
+  </div>
+  <nav class="bottom-nav" id="bottomNav" aria-label="Разделы"></nav>
+</div>
+<div id="modalRoot"></div>
+<div id="toastRoot" aria-live="polite"></div>
+<script src="social.js"></script><script src="app.js"></script>
+</body>
+</html>

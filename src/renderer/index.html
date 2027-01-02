@@ -106,7 +106,8 @@
         <div class="pp-links">
           <button class="pp-link" id="ppAccounts" title="Список аккаунтов, добавление и переключение"><svg class="ic"><use href="#i-id"/></svg><span>Аккаунты</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
           <button class="pp-link" data-pp-nav="skins"><svg class="ic"><use href="#i-shirt"/></svg><span>Скины и плащи</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
-          <button class="pp-link" data-pp-nav="friends"><svg class="ic"><use href="#i-users"/></svg><span>Друзья</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
+          <button class="pp-link" id="ppKotomarh" data-pp-nav="friends" title="Друзья, группы, вход с телефона по QR или логину и паролю"><svg class="ic"><use href="#i-users"/></svg><span>Друзья и вход с телефона</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
+          <button class="pp-link" data-pp-nav="groups"><svg class="ic"><use href="#i-layers"/></svg><span>Группы</span><svg class="ic pp-chev"><use href="#i-chev"/></svg></button>
         </div>
       </div>
       <div class="side-card clickable" id="sideCard" role="button" tabindex="0" title="Профиль: аватарка, скины, друзья · ПКМ — аккаунты">
@@ -1174,6 +1175,21 @@
               <button class="btn btn-primary" id="btnSaveBio">Сохранить</button>
             </div>
             <div class="social-me-stats" id="meStats"></div>
+            <div class="social-acc-box">
+              <div class="eyebrow">Вход с телефона (Kotomarh-аккаунт)</div>
+              <p class="social-add-sub">Ваш KM-ID уже создан — регистрироваться заново не нужно. Придумайте логин и пароль, чтобы входить с Android-приложения или показать QR. Ваш ID, друзья и группы сохранятся.</p>
+              <div class="social-me-status" id="meAccStatus"></div>
+              <div class="social-add-row" id="meAccForm">
+                <input class="input" id="meAccLogin" maxlength="32" placeholder="Логин (латиница, 3–32)" autocomplete="username" spellcheck="false">
+                <input class="input" id="meAccPass" type="password" maxlength="64" placeholder="Пароль (4–64)" autocomplete="current-password">
+                <button class="btn btn-primary" id="meAccLoginBtn">Сохранить вход</button>
+              </div>
+              <div class="social-add-row hidden" id="meAccLinked">
+                <button class="btn btn-ghost" id="meAccLogoutBtn">Отключить вход с телефона</button>
+                <button class="btn btn-ghost" id="meAccQrBtn"><svg class="ic"><use href="#i-id"/></svg>Показать QR для телефона</button>
+              </div>
+              <div id="meAccQr" class="social-qr hidden"></div>
+            </div>
           </div>
           <div class="card pad social-add-card">
             <div class="eyebrow">Добавить друга</div>

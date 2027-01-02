@@ -157,6 +157,10 @@ contextBridge.exposeInMainWorld('api', {
     getBundle: (id) => invoke('social:getBundle', id),
     checkBuild: (id, opts) => invoke('social:checkBuild', id, opts || {}),
     installBuild: (id, opts) => invoke('social:installBuild', id, opts || {}),
+    accountStatus: () => invoke('social:accountStatus'),
+    accountLogin: (login, password, nick) => invoke('social:accountLogin', login, password, nick),
+    accountLogout: () => invoke('social:accountLogout'),
+    accountQr: () => invoke('social:accountQr'),
   },
   launch: {
     start: (opts) => invoke('launch:start', opts || {}),

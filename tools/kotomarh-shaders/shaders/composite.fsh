@@ -1,6 +1,6 @@
 #version 120
 
-// ===== Kotomarh Shaders v2.1.2 - lightweight effects for low-end PCs =====
+// ===== Kotomarh Shaders v2.2.2 - lightweight effects for low-end PCs =====
 // Clouds: 2-octave 3D noise, 32-step ray march with sun self-shadowing, depth-aware so they cover terrain too.
 // End (The End): no clouds at all; instead a procedural starry sky with a black hole and a glowing accretion disk.
 // Shadows: 512 map, 64 block distance, 1 / 4 / 9 taps, no heavy filters.
@@ -11,6 +11,9 @@
 //        waterfall spray: large lively rising mist puffs and arcing droplets only where falling water touches a still pool,
 //        plus underwater fog, caustics, Snell window and sun shafts.
 //        No block IDs or custom terrain shaders: water is found from depthtex0/depthtex1 and surface orientation.
+// Heat haze: rising hot-air refraction above lava (color/depth scan, no block IDs). In hot biomes
+//        a weaker shimmer appears only near the distance-fog boundary; in the Nether it replaces
+//        the fog across the scene (Iris-only biome/dimension uniforms).
 // Default values must match the BALANCED profile.
 
 #define SHADOWS 1 // [0 1]
@@ -23,6 +26,7 @@
 #define COLOR_GRADE 1 // [0 1]
 #define WATER_EFFECTS 1 // [0 1]
 #define END_SKY 1 // [0 1]
+#define HEAT_HAZE 1 // [0 1]
 #define CLOUD_STEPS 32
 #define SSR_STEPS 14
 #define SHAFT_STEPS 10
@@ -79,10 +83,17 @@ uniform float near;
 uniform float far;
 uniform float frameTimeCounter;
 uniform int isEyeInWater;
-#if END_SKY
+#if END_SKY || HEAT_HAZE
 // Iris-only dimension flags (OptiFine does not define them; guarded by IS_IRIS in main).
 uniform bool hasCeiling;
 uniform bool hasSkylight;
+#endif
+#if HEAT_HAZE
+uniform float viewWidth;
+uniform float viewHeight;
+#ifdef IS_IRIS
+uniform float temperature;
+#endif
 #endif
 
 varying vec2 texcoord;
@@ -147,7 +158,7 @@ float hash31(vec3 p) {
     return fract((p.x + p.y) * p.z);
 }
 
-float noise3(vec3 p) {
+float cloudNoise3(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
     vec3 u = f * f * (3.0 - 2.0 * f);
@@ -170,7 +181,7 @@ float noise3(vec3 p) {
 float cloudField(vec3 p) {
     vec3 q = p * vec3(0.018, 0.030, 0.018);
     q += vec3(frameTimeCounter * 0.006, 0.0, frameTimeCounter * 0.002);
-    return noise3(q) * 0.66 + noise3(q * 2.07 + vec3(7.3, 13.1, 5.7)) * 0.34;
+    return cloudNoise3(q) * 0.66 + cloudNoise3(q * 2.07 + vec3(7.3, 13.1, 5.7)) * 0.34;
 }
 
 // Soft 3D density: rounded puffs inside the layer, zero at both borders.
@@ -436,8 +447,8 @@ void addRipple(vec2 p, float scale, float angle, float speed, vec2 seed, float t
 
     // Per-drop rain threshold: light rain shows only a few sparse drops.
     float th = h6 * 0.72;
-    float active = smoothstep(th, th + 0.16, density);
-    if (active <= 0.001) return;
+    float rainActive = smoothstep(th, th + 0.16, density);
+    if (rainActive <= 0.001) return;
 
     // Keep each ring inside its cell (no seams), with a different size per drop.
     float maxR = 0.26 + 0.20 * h2;
@@ -457,13 +468,13 @@ void addRipple(vec2 p, float scale, float angle, float speed, vec2 seed, float t
     float snW = sin(ring * k);
     float csW = cos(ring * k);
     // Radial derivative of env * sin(k * ring), with per-drop strength.
-    float amp = active * (0.70 + 0.60 * h5);
+    float amp = rainActive * (0.70 + 0.60 * h5);
     float dh = env * (k * csW - 90.0 * ring * snW) * amp;
     vec2 dir = d / max(dist, 0.0001);
     // Slope in rotated cell space -> back to world XZ by the inverse rotation.
     vec2 worldDir = vec2(cs * dir.x + sn * dir.y, -sn * dir.x + cs * dir.y);
     slope += worldDir * dh * (0.014 / scale);
-    crest += max(snW, 0.0) * env * active * (0.65 + 0.55 * h5);
+    crest += max(snW, 0.0) * env * rainActive * (0.65 + 0.55 * h5);
 }
 
 // Probe points in a small world-space disc above the pool surface. If translucent water
@@ -551,8 +562,8 @@ void waterfallParticles(vec3 wpos, float fallProx, float day, float weatherTone,
 
             // Rising mist puffs, like campfire smoke: most cells keep emitting lively billows.
             if (h7 > 0.22) {
-                float active = smoothstep(0.08, 0.62, fallProx + (h0 - 0.5) * 0.36);
-                if (active > 0.01) {
+                float rainActive = smoothstep(0.08, 0.62, fallProx + (h0 - 0.5) * 0.36);
+                if (rainActive > 0.01) {
                     float ph = fract(ft * (0.34 + 0.24 * h1) + h2);
                     float life = smoothstep(0.0, 0.14, ph) * (1.0 - smoothstep(0.52, 0.90, ph));
                     if (life > 0.01) {
@@ -572,7 +583,7 @@ void waterfallParticles(vec3 wpos, float fallProx, float day, float weatherTone,
                             float shape = (1.0 - smoothstep(0.10, 0.94, dist + (n - 0.5) * 0.70))
                                         * (1.0 - smoothstep(0.72, 1.0, dist));
                             vec3 mistCol = mix(vec3(0.16, 0.22, 0.29), vec3(0.88, 0.94, 0.99), day) * weatherTone;
-                            color = mix(color, mistCol, clamp(shape * life * active * 0.72, 0.0, 0.82));
+                            color = mix(color, mistCol, clamp(shape * life * rainActive * 0.72, 0.0, 0.82));
                         }
                     }
                 }
@@ -694,12 +705,110 @@ vec3 waterSkyReflection(vec3 wpos, vec3 R, vec3 sunDir, float day, float sunset,
 }
 #endif
 
+#if HEAT_HAZE
+// Orange-yellow lava/fire pixels. Bright red channel with a large red-blue gap and low blue.
+float lavaColorMask(vec3 c) {
+    float bright = smoothstep(0.50, 0.85, c.r);
+    float orange = smoothstep(0.25, 0.55, c.r - c.b) * smoothstep(0.10, 0.28, c.r - c.g);
+    float lowBlue = 1.0 - smoothstep(0.18, 0.40, c.b);
+    return bright * orange * lowBlue;
+}
+
+// Heat contribution of a lava pixel found below/next to the current pixel. Only pixels that are
+// not closer than the lava are refracted by it, so a block in front of lava stays sharp.
+float lavaHeatTap(vec2 baseUV, float rawDepth, vec2 offset, float weight) {
+    vec2 suv = baseUV + offset;
+    if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0) return 0.0;
+    float d = texture2D(depthtex0, suv).r;
+    if (d >= 0.99995) return 0.0;
+    if (rawDepth < d - 0.0025) return 0.0;
+    float m = lavaColorMask(texture2D(gcolor, suv).rgb);
+    return m * weight;
+}
+#endif
+
 void main() {
-    vec3 color = texture2D(gcolor, texcoord).rgb;
-    float depth = texture2D(depthtex0, texcoord).r;
+    vec2 baseUV = texcoord;
+    float rawDepth = texture2D(depthtex0, baseUV).r;
+    bool rawSky = rawDepth >= 0.99995;
+
+    vec4 rawClip = vec4(baseUV * 2.0 - 1.0, rawDepth * 2.0 - 1.0, 1.0);
+    vec4 rawViewPos = gbufferProjectionInverse * rawClip;
+    rawViewPos /= rawViewPos.w;
+    vec3 rawRd = normalize(mat3(gbufferModelViewInverse) * rawViewPos.xyz);
+    float rawDist = rawSky ? 100000.0 : length(rawViewPos.xyz);
+
+    float warmBiome = 0.0;
+    float netherDim = 0.0;
+    float heatFog = 0.0;
+#if HEAT_HAZE
+#ifdef IS_IRIS
+    warmBiome = smoothstep(0.84, 1.00, temperature);
+    netherDim = (hasCeiling && !hasSkylight) ? 1.0 : 0.0;
+#endif
+    heatFog = max(warmBiome, netherDim);
+
+    // 1) Lava haze: scan downward for lava pixels (no block IDs). Hot air rises, so the
+    //    column above and slightly around lava refracts the scene behind it.
+    float aspect = max(viewWidth, 1.0) / max(viewHeight, 1.0);
+    float lavaHeat = 0.0;
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2( 0.000,        -0.028), 1.00));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2( 0.012 / aspect, -0.070), 0.94));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2(-0.012 / aspect, -0.070), 0.94));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2( 0.020 / aspect, -0.120), 0.88));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2(-0.020 / aspect, -0.120), 0.88));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2( 0.028 / aspect, -0.180), 0.80));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2(-0.028 / aspect, -0.180), 0.80));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2( 0.000,        -0.260), 0.68));
+    lavaHeat = max(lavaHeat, lavaHeatTap(baseUV, rawDepth, vec2( 0.000,        -0.350), 0.56));
+
+    // 2) Ambient heat: the Nether shimmers almost everywhere. Warm biomes stay calm up close and
+    //    shimmer only around the distance-fog boundary (roughly 45-85% of visibility), weaker
+    //    than the first version, so only the far haze edge distorts. Rain cools the air.
+    vec3 heatSunRaw = mat3(gbufferModelViewInverse) * sunPosition;
+    float heatSunLen = length(heatSunRaw);
+    float heatSunH = heatSunLen > 0.0001 ? heatSunRaw.y / heatSunLen : 0.0;
+    float heatDay = smoothstep(-0.08, 0.22, heatSunH);
+    float heatRain = clamp(rainStrength, 0.0, 1.0);
+    float heatStormDim = smoothstep(0.0, 0.85, clamp(thunderStrength, 0.0, 1.0));
+    float heatRainHaze = smoothstep(RAIN_WET_START, RAIN_WET_FULL, clamp(wetness, 0.0, 1.0))
+                       * smoothstep(RAIN_GATE_START, RAIN_GATE_FULL, heatRain);
+    float heatVisibility = mix(VIS_NIGHT, VIS_DAY, heatDay);
+    float heatEyeBlock = clamp(float(eyeBrightnessSmooth.x) / 240.0, 0.0, 1.0);
+    heatVisibility = mix(heatVisibility, VIS_LIGHT, smoothstep(0.25, 0.85, heatEyeBlock));
+    heatVisibility *= mix(1.0, VIS_RAIN_MUL, heatRainHaze);
+    heatVisibility *= mix(1.0, VIS_STORM_MUL, heatStormDim);
+    float warmBand = smoothstep(heatVisibility * 0.45, heatVisibility * 0.85, rawDist);
+    float weatherCool = 1.0 - 0.45 * heatRain;
+    float warmHeat = warmBiome * weatherCool * warmBand;
+    if (rawSky) {
+        float horizonBand = 1.0 - smoothstep(0.0, 0.42, rawRd.y);
+        warmHeat *= 0.25 + 0.55 * horizonBand;
+    }
+    float netherHeat = netherDim * (0.36 + 0.64 * smoothstep(5.0, 62.0, rawDist));
+    float heat = clamp(warmHeat * 0.15 + netherHeat * 0.82 + lavaHeat * 1.05, 0.0, 1.40);
+
+    vec2 uv = baseUV;
+    if (heat > 0.004 && isEyeInWater == 0) {
+        float t = frameTimeCounter;
+        // Rising pattern: waves travel toward +y as time advances (y*k - t*speed).
+        float wx = sin(baseUV.y * 44.0 - t * 3.3 + baseUV.x * 12.0) * 0.62
+                 + sin(baseUV.y * 97.0 - t * 5.2 - baseUV.x * 27.0 + 1.3) * 0.28;
+        float wy = cos(baseUV.x * 39.0 + baseUV.y * 15.0 + t * 2.6) * 0.60
+                 + sin(baseUV.x * 77.0 - baseUV.y * 57.0 - t * 4.5 + 0.7) * 0.30;
+        float ampPx = heat * (max(viewHeight, 240.0) / 1080.0) * 3.2;
+        vec2 px = vec2(1.0) / vec2(max(viewWidth, 1.0), max(viewHeight, 1.0));
+        uv = clamp(baseUV + vec2(wx * 0.72, wy) * ampPx * px, vec2(0.001), vec2(0.999));
+    }
+#else
+    vec2 uv = texcoord;
+#endif
+
+    vec3 color = texture2D(gcolor, uv).rgb;
+    float depth = texture2D(depthtex0, uv).r;
     bool sky = depth >= 0.99995;
 
-    vec4 clip = vec4(texcoord * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+    vec4 clip = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
     vec4 viewPos = gbufferProjectionInverse * clip;
     viewPos /= viewPos.w;
     vec4 playerPos = gbufferModelViewInverse * viewPos;
@@ -751,12 +860,12 @@ void main() {
     // block-ID vertex format and broke cutout plants). Instead compare depthtex0 (includes
     // translucent surfaces) with depthtex1 (opaque scene behind), and require a mostly horizontal
     // surface normal from screen-space derivatives so vertical glass panes are left alone.
-    float opaqueDepth = texture2D(depthtex1, texcoord).r;
+    float opaqueDepth = texture2D(depthtex1, uv).r;
     bool skyBehind = opaqueDepth >= 0.99995;
     float surfaceDist = sky ? 100000.0 : length(viewPos.xyz);
     float bottomDist = 100000.0;
     if (!skyBehind) {
-        vec4 bottomView = gbufferProjectionInverse * vec4(texcoord * 2.0 - 1.0, opaqueDepth * 2.0 - 1.0, 1.0);
+        vec4 bottomView = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, opaqueDepth * 2.0 - 1.0, 1.0);
         bottomView /= bottomView.w;
         bottomDist = length(bottomView.xyz);
     }
@@ -891,7 +1000,7 @@ void main() {
         // only on water right around the contact where falling water meets this pool.
         if (fallProx > 0.01) {
             float weatherTone = 1.0 - 0.22 * stormDim - 0.08 * rainDim;
-            waterfallParticles(wpos, fallProx, day, weatherTone, frameTimeCounter, texcoord, color);
+            waterfallParticles(wpos, fallProx, day, weatherTone, frameTimeCounter, uv, color);
         }
     }
 
@@ -945,6 +1054,7 @@ void main() {
             if (isEyeInWater == 0) {
                 float horizon = 1.0 - smoothstep(-0.02, 0.30, rd.y);
                 float skyHaze = clamp(FOG_STRENGTH * (0.40 + 0.62 * rainHaze + 0.30 * stormDim), 0.0, 1.0);
+                skyHaze *= 1.0 - heatFog;
                 color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * skyHaze);
             }
 #endif
@@ -954,6 +1064,7 @@ void main() {
         if (isEyeInWater == 0) {
             float horizon = 1.0 - smoothstep(-0.02, 0.30, rd.y);
             float skyHaze = clamp(FOG_STRENGTH * (0.40 + 0.62 * rainHaze + 0.30 * stormDim), 0.0, 1.0);
+            skyHaze *= 1.0 - heatFog;
             color = mix(color, fogTint, clamp(horizon, 0.0, 1.0) * skyHaze);
         }
 #endif
@@ -974,6 +1085,8 @@ void main() {
             // so distant terrain fades into fog instead of popping out at a hard cutoff.
             float fogX = sceneDist * 1.45 / max(visibility, 1.0);
             float fogAmt = 1.0 - exp(-pow(fogX, 4.0) * fogK);
+            // In hot biomes and in the Nether the heat haze replaces the distance fog.
+            fogAmt *= 1.0 - heatFog;
             color = mix(color, fogTint, clamp(fogAmt, 0.0, 1.0));
         }
 #endif

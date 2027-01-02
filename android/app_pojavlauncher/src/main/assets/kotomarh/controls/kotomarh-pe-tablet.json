@@ -1,0 +1,172 @@
+{
+  "version": 8,
+  "scaledAt": 100,
+  "mControlDataList": [
+    {
+      "dynamicX": "${right} - ${margin} * 8",
+      "dynamicY": "${bottom} - ${margin} * 8",
+      "isToggle": false,
+      "passThruEnabled": false,
+      "name": "Прыжок",
+      "keycodes": [
+        32,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": -1643442412,
+      "strokeColor": -610015691,
+      "strokeWidth": 2.5,
+      "cornerRadius": 50,
+      "isSwipeable": false,
+      "displayInGame": true,
+      "displayInMenu": false,
+      "width": 88,
+      "height": 88
+    },
+    {
+      "dynamicX": "${right} - ${margin} * 8 - ${margin} * 2",
+      "dynamicY": "${bottom} - ${margin} * 8 - ${margin} * 44 - ${margin} * 6",
+      "isToggle": true,
+      "passThruEnabled": false,
+      "name": "Красться",
+      "keycodes": [
+        340,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": 1880365861,
+      "strokeColor": -1717311947,
+      "strokeWidth": 2,
+      "cornerRadius": 50,
+      "isSwipeable": false,
+      "displayInGame": true,
+      "displayInMenu": false,
+      "width": 80,
+      "height": 80
+    },
+    {
+      "dynamicX": "${right} - ${margin} * 8 - ${margin} * 44 - ${margin} * 6",
+      "dynamicY": "${bottom} - ${margin} * 8",
+      "isToggle": false,
+      "passThruEnabled": false,
+      "name": "Рюкзак",
+      "keycodes": [
+        69,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": 1880365861,
+      "strokeColor": -1717311947,
+      "strokeWidth": 2,
+      "cornerRadius": 50,
+      "isSwipeable": false,
+      "displayInGame": true,
+      "displayInMenu": false,
+      "width": 88,
+      "height": 88
+    },
+    {
+      "dynamicX": "${right} - ${margin} * 8",
+      "dynamicY": "${bottom} - ${margin} * 8",
+      "isToggle": false,
+      "passThruEnabled": false,
+      "name": "Закрыть",
+      "keycodes": [
+        256,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": 1880365861,
+      "strokeColor": -1717311947,
+      "strokeWidth": 2,
+      "cornerRadius": 50,
+      "isSwipeable": false,
+      "displayInGame": false,
+      "displayInMenu": true,
+      "width": 88,
+      "height": 88
+    },
+    {
+      "dynamicX": "${right} - ${margin} * 8",
+      "dynamicY": "${margin} * 8",
+      "isToggle": false,
+      "passThruEnabled": false,
+      "name": "Меню",
+      "keycodes": [
+        -9,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": -2146758892,
+      "strokeColor": 1810427637,
+      "strokeWidth": 2,
+      "cornerRadius": 35,
+      "isSwipeable": false,
+      "displayInGame": true,
+      "displayInMenu": true,
+      "width": 64,
+      "height": 64
+    },
+    {
+      "dynamicX": "${right} - ${margin} * 8 - ${margin} * 32 - ${margin} * 6",
+      "dynamicY": "${margin} * 8",
+      "isToggle": false,
+      "passThruEnabled": false,
+      "name": "Клавиатура",
+      "keycodes": [
+        -1,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": -2146758892,
+      "strokeColor": 1206447861,
+      "strokeWidth": 2,
+      "cornerRadius": 35,
+      "isSwipeable": false,
+      "displayInGame": true,
+      "displayInMenu": true,
+      "width": 56,
+      "height": 56
+    }
+  ],
+  "mDrawerDataList": [],
+  "mJoystickDataList": [
+    {
+      "dynamicX": "${margin} * 8",
+      "dynamicY": "${bottom} - ${margin} * 8",
+      "isToggle": false,
+      "passThruEnabled": false,
+      "name": "Движение",
+      "keycodes": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "opacity": 1,
+      "bgColor": 1880365861,
+      "strokeColor": -1717311947,
+      "strokeWidth": 2.5,
+      "cornerRadius": 50,
+      "isSwipeable": false,
+      "displayInGame": true,
+      "displayInMenu": false,
+      "width": 200,
+      "height": 200,
+      "forwardLock": false,
+      "absolute": false
+    }
+  ]
+}
